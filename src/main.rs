@@ -12,7 +12,7 @@ use std::{
     cell::RefCell,
     ffi::c_void,
     path::PathBuf,
-    sync::atomic::{AtomicIsize, Ordering},
+    sync::atomic::{AtomicBool, AtomicIsize, Ordering},
 };
 
 use webview2_com::{
@@ -30,7 +30,7 @@ use windows::{
             Dwm::{DWMWA_BORDER_COLOR, DWMWA_CAPTION_COLOR, DWMWA_TEXT_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmSetWindowAttribute},
             Gdi::{
                 BeginPaint, CreateSolidBrush, DeleteObject, EndPaint, EnumDisplayMonitors, FillRect, FrameRect, GetMonitorInfoW, HDC, HGDIOBJ, HMONITOR, InvalidateRect, MONITOR_DEFAULTTONEAREST, MONITORINFO,
-                MonitorFromPoint, MonitorFromWindow, PAINTSTRUCT,
+                MONITOR_DEFAULTTONULL, MonitorFromPoint, MonitorFromRect, MonitorFromWindow, PAINTSTRUCT,
             },
         },
         System::{
@@ -59,6 +59,12 @@ const RUN_KEY: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
 const HK_DEFAULT: [&str; 3] = ["Alt+Shift+C", "Alt+Shift+X", "Alt+Shift+S"];
 
 static MAIN: AtomicIsize = AtomicIsize::new(0);
+/// WM_CMD carries a pointer to a String; this token in wParam (random per start) proves the message came from our own
+/// HTTP thread, so a message another process posts to the window can't make us free a foreign pointer.
+static CMD_TOKEN: AtomicIsize = AtomicIsize::new(0);
+/// Set while the chat window is moved by the app itself (a game's place, another monitor): WM_DPICHANGED must not
+/// rescale those rects, only a drag by hand.
+static PLACING: AtomicBool = AtomicBool::new(false);
 
 #[derive(Default)]
 struct App {
@@ -223,6 +229,10 @@ fn main() {
         let _mutex = CreateMutexW(None, true, w!("Local\\FoldbackChatSingleton"));
         if GetLastError() == ERROR_ALREADY_EXISTS {
             if let Ok(h) = FindWindowW(w!("FoldbackChatMain"), PCWSTR::null()) {
+                // This copy was started by the user, so it may hand the foreground on: the settings open in front.
+                let mut pid = 0u32;
+                GetWindowThreadProcessId(h, Some(&mut pid));
+                let _ = AllowSetForegroundWindow(pid);
                 let _ = PostMessageW(Some(h), WM_OPEN, WPARAM(0), LPARAM(0));
             }
             return;
@@ -279,11 +289,14 @@ fn main() {
             a.obs_only = obs_only;
             a.lang = lang;
         });
+        // Any value that differs per start will do: the clock's nanoseconds and the process id.
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u64);
+        CMD_TOKEN.store((nanos as isize ^ (GetCurrentProcessId() as isize) << 20) | 1, Ordering::Relaxed);
         // Sent, not posted: /cmd answers after the command is done, so the page reads the new /state at once.
         if !net::start(Box::new(|q| {
             let h = HWND(MAIN.load(Ordering::Relaxed) as *mut c_void);
             let p = Box::into_raw(Box::new(q));
-            SendMessageW(h, WM_CMD, Some(WPARAM(0)), Some(LPARAM(p as isize)));
+            SendMessageW(h, WM_CMD, Some(WPARAM(CMD_TOKEN.load(Ordering::Relaxed) as usize)), Some(LPARAM(p as isize)));
         })) {
             MessageBoxW(None, &HSTRING::from(tr("Порт 8792 зайнятий: Foldback Chat не може запуститися.")), w!("Foldback Chat"), MB_ICONERROR);
             return;
@@ -332,9 +345,16 @@ fn load_window() -> (RECT, bool, bool, bool, bool) {
     let v: Vec<i32> = s.split_whitespace().filter_map(|x| x.parse().ok()).collect();
     let flag = |i: usize| v.get(i).is_some_and(|&x| x != 0);
     if v.len() >= 6 && v[2] > 80 && v[3] > 80 {
-        return (RECT { left: v[0], top: v[1], right: v[0] + v[2], bottom: v[1] + v[3] }, flag(4), flag(5), flag(6), flag(7));
+        let r = RECT { left: v[0], top: v[1], right: v[0] + v[2], bottom: v[1] + v[3] };
+        // A monitor unplugged since: the saved place is off every screen, so the chat comes back to the default one.
+        return (if on_screen(&r) { r } else { default_rect() }, flag(4), flag(5), flag(6), flag(7));
     }
     (default_rect(), false, true, false, false)
+}
+
+/// Some part of the rect is on a connected monitor.
+fn on_screen(r: &RECT) -> bool {
+    unsafe { !MonitorFromRect(r, MONITOR_DEFAULTTONULL).is_invalid() }
 }
 
 /// games.txt: one line per game, "x y w h exe" (the exe name may contain spaces).
@@ -345,7 +365,8 @@ fn load_games() -> Vec<(String, RECT)> {
             let mut it = l.splitn(5, ' ');
             let v: Vec<i32> = it.by_ref().take(4).filter_map(|x| x.parse().ok()).collect();
             let exe = it.next()?.trim().to_string();
-            (v.len() == 4 && v[2] > 80 && v[3] > 80 && !exe.is_empty()).then(|| (exe, RECT { left: v[0], top: v[1], right: v[0] + v[2], bottom: v[1] + v[3] }))
+            let r = RECT { left: *v.first()?, top: *v.get(1)?, right: v.first()? + v.get(2)?, bottom: v.get(1)? + v.get(3)? };
+            (v.len() == 4 && v[2] > 80 && v[3] > 80 && !exe.is_empty() && on_screen(&r)).then_some((exe, r))
         })
         .collect()
 }
@@ -449,7 +470,9 @@ fn move_overlay(r: RECT) {
         let mut cur = RECT::default();
         let _ = GetWindowRect(hwnd, &mut cur);
         if cur != r {
+            PLACING.store(true, Ordering::Relaxed);
             let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOACTIVATE);
+            PLACING.store(false, Ordering::Relaxed);
         }
     }
 }
@@ -1291,6 +1314,9 @@ extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LR
                 LRESULT(0)
             }
             WM_CMD => {
+                if wp.0 != CMD_TOKEN.load(Ordering::Relaxed) as usize {
+                    return LRESULT(0);
+                }
                 let q = Box::from_raw(lp.0 as *mut String);
                 command(&q);
                 LRESULT(0)
@@ -1409,9 +1435,13 @@ extern "system" fn overlay_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                 passthrough_webview();
                 LRESULT(0)
             }
+            // Dragged by hand onto a monitor with another scaling: Windows' suggested rect. A place the app set
+            // itself is exact already and stays as it is.
             WM_DPICHANGED => {
-                let r = &*(lp.0 as *const RECT);
-                let _ = SetWindowPos(hwnd, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
+                if !PLACING.load(Ordering::Relaxed) {
+                    let r = &*(lp.0 as *const RECT);
+                    let _ = SetWindowPos(hwnd, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
+                }
                 LRESULT(0)
             }
             WM_GETMINMAXINFO => {

@@ -17,8 +17,8 @@ const RECENT: usize = 100;
 
 static SSE: Mutex<Vec<TcpStream>> = Mutex::new(Vec::new());
 static WS: Mutex<Vec<TcpStream>> = Mutex::new(Vec::new());
-/// Recent messages, oldest first: (id, login in lower case, JSON).
-static MSGS: Mutex<VecDeque<(String, String, String)>> = Mutex::new(VecDeque::new());
+/// Recent messages, oldest first: (id, login in lower case, platform as the pages name it (tw, yt, kk), JSON).
+static MSGS: Mutex<VecDeque<(String, String, String, String)>> = Mutex::new(VecDeque::new());
 /// The featured message: (id, JSON); empty JSON — none.
 static FEATURED: Mutex<(String, String)> = Mutex::new((String::new(), String::new()));
 /// The last channel states (a "status" event), for the tray menu.
@@ -40,24 +40,27 @@ pub fn ping() {
     WS.lock().unwrap().retain_mut(|s| s.write_all(&frame).is_ok());
 }
 
-/// From the overlay page: "?id=&login=" — a message (kept for /api/recent), "?del=id" — a deleted message,
-/// "?clear=login" — a viewer's messages removed ("?clear=" — all); the body goes out to the clients as it is.
+/// From the overlay page: "?id=&login=&pf=" — a message (kept for /api/recent), "?del=id" — a deleted message,
+/// "?clear=login" — a viewer's messages removed ("?clear=" — all), on platform "pf" only when it is given; the body
+/// goes out to the clients as it is.
 pub fn push(query: &str, body: &[u8]) {
     let json = String::from_utf8_lossy(body).into_owned();
     {
         let mut m = MSGS.lock().unwrap();
+        let pf = param(query, "pf").unwrap_or_default();
         if let Some(id) = param(query, "id") {
-            m.push_back((id, param(query, "login").unwrap_or_default().to_lowercase(), json.clone()));
+            m.push_back((id, param(query, "login").unwrap_or_default().to_lowercase(), pf.clone(), json.clone()));
             while m.len() > RECENT {
                 m.pop_front();
             }
         }
+        let same_pf = |x: &(String, String, String, String)| pf.is_empty() || x.2 == pf;
         if let Some(id) = param(query, "del") {
-            m.retain(|x| x.0 != id);
+            m.retain(|x| !(same_pf(x) && x.0 == id));
         }
         if let Some(login) = param(query, "clear") {
             let login = login.to_lowercase();
-            m.retain(|x| !login.is_empty() && x.1 != login);
+            m.retain(|x| !(same_pf(x) && (login.is_empty() || x.1 == login)));
         }
     }
     if json.contains("\"type\":\"status\"") {
@@ -74,7 +77,7 @@ pub fn status() -> String {
 
 pub fn recent() -> String {
     let m = MSGS.lock().unwrap();
-    format!("[{}]", m.iter().map(|x| x.2.as_str()).collect::<Vec<_>>().join(","))
+    format!("[{}]", m.iter().map(|x| x.3.as_str()).collect::<Vec<_>>().join(","))
 }
 
 pub fn featured() -> String {
@@ -89,7 +92,7 @@ pub fn feature(id: &str, body: &[u8]) -> bool {
         Some((json_str(&json, "id").unwrap_or_else(|| "external".into()), json))
     } else {
         let m = MSGS.lock().unwrap();
-        if id == "last" { m.back() } else { m.iter().rev().find(|x| x.0 == id) }.map(|x| (x.0.clone(), x.2.clone()))
+        if id == "last" { m.back() } else { m.iter().rev().find(|x| x.0 == id) }.map(|x| (x.0.clone(), x.3.clone()))
     };
     let Some(item) = item else { return false };
     *FEATURED.lock().unwrap() = item;
@@ -125,8 +128,17 @@ pub fn websocket(mut s: TcpStream, key: &str, trusted: bool) -> std::io::Result<
     s.write_all(format!("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n").as_bytes())?;
     s.write_all(&ws_frame(0x1, featured().as_bytes()))?;
     WS.lock().unwrap().push(s.try_clone()?);
+    let r = serve_ws(&mut s, trusted);
+    // Closed or broken: the socket goes now, not only when a later broadcast fails on it.
+    let _ = s.shutdown(std::net::Shutdown::Both);
+    r
+}
+
+fn serve_ws(s: &mut TcpStream, trusted: bool) -> std::io::Result<()> {
+    // A text message may come in fragments (continuation frames, op 0) until one has FIN.
+    let mut text: Vec<u8> = Vec::new();
     loop {
-        let (op, data) = read_frame(&mut s)?;
+        let (fin, op, data) = read_frame(s)?;
         match op {
             0x8 => {
                 // The list lock keeps this write apart from a broadcast on the same socket.
@@ -138,7 +150,18 @@ pub fn websocket(mut s: TcpStream, key: &str, trusted: bool) -> std::io::Result<
                 let _g = WS.lock().unwrap();
                 s.write_all(&ws_frame(0xA, &data))?;
             }
-            0x1 if trusted => command(&String::from_utf8_lossy(&data)),
+            0x1 | 0x0 => {
+                if op == 0x1 {
+                    text.clear();
+                }
+                if text.len() + data.len() > 1 << 16 {
+                    return Err(std::io::Error::other("message too large"));
+                }
+                text.extend_from_slice(&data);
+                if fin && trusted {
+                    command(&String::from_utf8_lossy(&text));
+                }
+            }
             _ => {}
         }
     }
@@ -155,7 +178,8 @@ fn command(text: &str) {
     }
 }
 
-fn read_frame(s: &mut TcpStream) -> std::io::Result<(u8, Vec<u8>)> {
+/// (FIN, opcode, unmasked payload)
+fn read_frame(s: &mut TcpStream) -> std::io::Result<(bool, u8, Vec<u8>)> {
     let mut h = [0u8; 2];
     s.read_exact(&mut h)?;
     let mut len = (h[1] & 0x7f) as u64;
@@ -180,7 +204,7 @@ fn read_frame(s: &mut TcpStream) -> std::io::Result<(u8, Vec<u8>)> {
     for (i, b) in data.iter_mut().enumerate() {
         *b ^= mask[i % 4];
     }
-    Ok((h[0] & 0x0f, data))
+    Ok((h[0] & 0x80 != 0, h[0] & 0x0f, data))
 }
 
 /// A single unmasked frame (server to client).

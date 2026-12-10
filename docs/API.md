@@ -59,10 +59,11 @@ Messages hidden by the chat filters (bots, commands, links, ignored people) are 
 
 ### `delete` and `clear`
 ```json
-{ "type": "delete", "id": "b8c2…" }
-{ "type": "clear", "login": "spammer" }
+{ "type": "delete", "id": "b8c2…", "platform": "twitch" }
+{ "type": "clear", "login": "spammer", "platform": "twitch" }
 ```
-A moderator removed one message, or all of a viewer's messages (`login` empty — the whole chat was cleared).
+A moderator removed one message, or all of a viewer's messages (`login` empty — the whole chat was cleared), on that
+`platform` only. On YouTube `login` is the viewer's channel id.
 
 ### `status`
 ```json
@@ -91,4 +92,5 @@ Or over HTTP, `POST` only:
 - `POST /api/unfeature` — take the featured message off.
 
 Commands are accepted from programs and from the app's own pages. Web pages of other sites can read the events but
-their commands are refused, so a site open in a browser can't put text on your stream.
+their commands are refused, so a site open in a browser can't put text on your stream. Requests must name the host as
+`127.0.0.1:8792` or `localhost:8792` (any HTTP client does that by itself); other host names get `403`.

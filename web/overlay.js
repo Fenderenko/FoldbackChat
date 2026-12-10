@@ -135,7 +135,7 @@
   function renderAll() {
     if (FEAT) { list.replaceChildren(...(featured ? [build(FC.fromApi(featured))] : [])); return; }
     if (ALERTS) return;
-    const items = visible().map((m) => { const el = build(m); el.style.animation = 'none'; return el; });
+    const items = visible().map((m) => { const el = build(m); el.style.animation = 'none'; fadeLater(el, m); return el; });
     if (FC.s.newestTop) items.reverse();
     list.replaceChildren(...(hist.length ? items : placeholder()));
     more.textContent = back > 0 ? `${FC.s.newestTop ? '↑' : '↓'} ${back}` : '';
@@ -161,7 +161,15 @@
     const s = FC.s, el = build(m);
     if (s.newestTop) list.prepend(el); else list.appendChild(el);
     while (list.children.length > Math.max(1, s.maxMsgs | 0)) (s.newestTop ? list.lastChild : list.firstChild).remove();
-    if (s.fade > 0) setTimeout(() => { el.classList.add('gone'); setTimeout(() => el.remove(), 900); }, s.fade * 1000);
+    fadeLater(el, m);
+  }
+
+  // "Fade after": each line leaves fade seconds after it came — also a line drawn again by a full rebuild (a timeout,
+  // a settings change), which gets the time it has left.
+  function fadeLater(el, m) {
+    const s = FC.s;
+    if (!(s.fade > 0) || back > 0) return;
+    setTimeout(() => { el.classList.add('gone'); setTimeout(() => el.remove(), 900); }, Math.max(0, s.fade * 1000 - (Date.now() - m.at)));
   }
 
   // "Hide when quiet": the whole chat shows for idleHide seconds after a message or a settings change.
@@ -189,14 +197,17 @@
     add(m);
     sound(m);
     if (m.platform === 'yt' && !OBS) FC.relay(m);
-    if (!OBS) FC.apiPush(`id=${encodeURIComponent(m.id || '')}&login=${encodeURIComponent(m.login || '')}`, FC.apiMsg(m));
+    if (!OBS) FC.apiPush(`id=${encodeURIComponent(m.id || '')}&login=${encodeURIComponent(m.login || '')}&pf=${m.platform}`, FC.apiMsg(m));
   });
+  // A moderator's removal on one platform: a /clear on Twitch leaves YouTube's messages alone.
   FC.onClear = (c) => {
+    const apiPf = FC.apiMsg({ platform: c.platform }).platform;
     if (!OBS) {
-      if (c.id) FC.apiPush('del=' + encodeURIComponent(c.id), { type: 'delete', id: c.id });
-      else FC.apiPush('clear=' + encodeURIComponent(c.login || ''), { type: 'clear', login: c.login || '' });
+      if (c.id) FC.apiPush(`del=${encodeURIComponent(c.id)}&pf=${c.platform || ''}`, { type: 'delete', id: c.id, platform: apiPf });
+      else FC.apiPush(`clear=${encodeURIComponent(c.login || '')}&pf=${c.platform || ''}`, { type: 'clear', login: c.login || '', platform: apiPf });
     }
-    const hit = (m) => (c.id && m.id === c.id) || (c.login && (m.login || '').toLowerCase() === c.login.toLowerCase()) || (!c.id && !c.login);
+    const hit = (m) => (!c.platform || m.platform === c.platform)
+      && ((c.id && m.id === c.id) || (c.login && (m.login || '').toLowerCase() === c.login.toLowerCase()) || (!c.id && !c.login));
     hist = hist.filter((m) => !hit(m));
     renderAll();
   };
@@ -252,6 +263,8 @@
   const test = (t) => FC.emit({ platform: t.platform || 'tw', kind: t.kind || 'chat', id: 'test' + Date.now(), login: t.name.toLowerCase(), name: t.name, text: t.text, parts: [{ t: t.text }], first: !!t.first, badges: t.badges || {}, amount: t.amount || '', reply: t.reply || null, highlighted: !!t.highlighted, reward: !!t.reward, color: t.color || '' });
   if (OBS) {
     const es = new EventSource('/events');
+    // OBS may start before the app: once the host answers (and after every reconnect) the settings are read again.
+    es.onopen = () => FC.pull();
     es.addEventListener('settings', () => FC.pull());
     if (!FEAT) es.addEventListener('test', (e) => { try { test(JSON.parse(e.data)); } catch { /* not a test message */ } });
   } else {
@@ -312,9 +325,11 @@
   function connect() {
     if (FEAT || ALERTS) return;
     const s = FC.s;
-    const tw = [s.twitch, s.twitchOn, s.e7tv, s.eBttv, s.eFfz].join('|'), yt = [s.youtube, s.ytOn].join('|'), kk = [s.kick, s.kickOn, s.e7tv].join('|');
+    const tw = [s.twitch, s.twitchOn].join('|'), yt = [s.youtube, s.ytOn].join('|'), kk = [s.kick, s.kickOn, s.e7tv].join('|');
     const [ptw, pyt, pkk] = cur ? cur.split('#') : ['', '', ''];
     if (tw !== ptw) FC.twitch(s.twitch);
+    // The emote services switched: the set is loaded again without reconnecting the chat.
+    else if (FC.roomId) FC.loadEmotes(FC.roomId);
     if (yt !== pyt) FC.youtube(s.youtube);
     if (kk !== pkk) FC.kick(FC.KICK ? s.kick : '');
     if (tw !== ptw) stats();

@@ -113,7 +113,7 @@
   function onEvent(d) {
     if (d.type === 'message') add(d);
     else if (d.type === 'delete') { const r = list.querySelector(`[data-id="${CSS.escape(d.id || '')}"]`); if (r) struck(r); }
-    else if (d.type === 'clear') for (const r of list.children) { if (r.dataset.pf && (!d.login || r.dataset.login === d.login.toLowerCase())) struck(r); }
+    else if (d.type === 'clear') for (const r of list.children) { if (r.dataset.pf && (!d.platform || r.dataset.pf === d.platform) && (!d.login || r.dataset.login === d.login.toLowerCase())) struck(r); }
     else if (d.type === 'featured') {
       featuredId = d.message?.id || null;
       for (const r of list.children) r.classList.toggle('sel', !!featuredId && r.dataset.id === featuredId);
@@ -128,5 +128,7 @@
   clear.onclick = () => fetch('/api/unfeature', { method: 'POST' }).catch(() => {});
   // Name colours follow the settings.
   const set = new EventSource('/events');
+  // OBS may start before the app: the settings are read again once the host answers.
+  set.onopen = () => FC.pull();
   set.addEventListener('settings', () => FC.pull());
 })();

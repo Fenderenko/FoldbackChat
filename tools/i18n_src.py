@@ -29,6 +29,8 @@ ROWS = [
     ("немає зв’язку", "no connection", "keine Verbindung", "pas de connexion", "sin conexión", "sem conexão", "brak połączenia", "nessuna connessione", "bağlantı yok"),
     ("ефір завершено", "stream ended", "Stream beendet", "live terminé", "emisión terminada", "transmissão encerrada", "transmisja zakończona", "diretta terminata", "yayın bitti"),
     ("спонсорство", "membership", "Kanalmitgliedschaft", "abonnement de chaîne", "membresía", "assinatura do canal", "członkostwo", "abbonamento al canale", "kanal üyeliği"),
+    ("оголошення", "announcement", "Ankündigung", "annonce", "anuncio", "anúncio", "ogłoszenie", "annuncio", "duyuru"),
+    ("продовжує підписку", "continues the sub", "verlängert das Abo", "prolonge l'abonnement", "continúa la suscripción", "continua a inscrição", "przedłuża subskrypcję", "rinnova l'abbonamento", "aboneliği sürdürüyor"),
     ("Моноширинний (Plex)", "Monospace (Plex)", "Monospace (Plex)", "Chasse fixe (Plex)", "Monoespaciada (Plex)", "Monoespaçada (Plex)", "Stałej szerokości (Plex)", "Monospaziato (Plex)", "Eş aralıklı (Plex)"),
     ("Oswald (вузький)", "Oswald (narrow)", "Oswald (schmal)", "Oswald (étroite)", "Oswald (estrecha)", "Oswald (estreita)", "Oswald (wąski)", "Oswald (stretto)", "Oswald (dar)"),
     ("Свій шрифт…", "Own font…", "Eigene Schrift…", "Police personnelle…", "Fuente propia…", "Fonte própria…", "Własna czcionka…", "Carattere personale…", "Kendi yazı tipin…"),

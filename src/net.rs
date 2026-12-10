@@ -24,6 +24,8 @@ use windows::{
 };
 
 pub const PORT: u16 = 8792;
+/// A client that stops reading is dropped after this: a broadcast never waits on it with the client list locked.
+pub const WRITE_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// SSE subscribers (OBS scenes); a write error drops the client.
 static CLIENTS: Mutex<Vec<TcpStream>> = Mutex::new(Vec::new());
@@ -91,43 +93,73 @@ fn page(name: &str) -> Option<(Vec<u8>, &'static str)> {
     }
 }
 
+/// Other sites can't read the answers (no CORS header): settings, state and fonts stay with the app's own pages.
 fn respond(s: &mut TcpStream, code: &str, ct: &str, body: &[u8]) -> std::io::Result<()> {
-    let h = format!(
-        "HTTP/1.1 {code}\r\nContent-Type: {ct}\r\nContent-Length: {}\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Headers: *\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
-        body.len()
-    );
+    respond_with(s, code, ct, "", body)
+}
+
+/// The read-only API (chat that is public anyway) may be read by web widgets of other origins.
+fn respond_public(s: &mut TcpStream, code: &str, ct: &str, body: &[u8]) -> std::io::Result<()> {
+    respond_with(s, code, ct, "Access-Control-Allow-Origin: *\r\n", body)
+}
+
+fn respond_with(s: &mut TcpStream, code: &str, ct: &str, extra: &str, body: &[u8]) -> std::io::Result<()> {
+    let h = format!("HTTP/1.1 {code}\r\nContent-Type: {ct}\r\nContent-Length: {}\r\n{extra}Cache-Control: no-store\r\nConnection: close\r\n\r\n", body.len());
     s.write_all(h.as_bytes())?;
     s.write_all(body)
 }
 
 fn handle(mut s: TcpStream) -> std::io::Result<()> {
+    // A request has 10 s to arrive (a half-sent one can't hold its thread for ever).
+    s.set_read_timeout(Some(Duration::from_secs(10)))?;
+    s.set_write_timeout(Some(WRITE_TIMEOUT))?;
     let mut r = BufReader::new(s.try_clone()?);
+    // Lines and their number are bounded: a program can't grow memory with one endless header.
     let mut line = String::new();
-    r.read_line(&mut line)?;
+    if r.by_ref().take(8192).read_line(&mut line)? == 0 {
+        return Ok(());
+    }
     let mut it = line.split_whitespace();
     let (method, target) = (it.next().unwrap_or("").to_string(), it.next().unwrap_or("/").to_string());
-    let (mut len, mut origin, mut ws_key) = (0usize, String::new(), String::new());
-    loop {
+    let (mut len, mut origin, mut ws_key, mut host, mut site) = (0usize, String::new(), String::new(), String::new(), String::new());
+    for _ in 0..100 {
         let mut h = String::new();
-        if r.read_line(&mut h)? == 0 || h == "\r\n" || h == "\n" {
+        let n = r.by_ref().take(8192).read_line(&mut h)?;
+        if n == 0 || h == "\r\n" || h == "\n" {
             break;
+        }
+        if !h.ends_with('\n') {
+            return respond(&mut s, "431 Request Header Fields Too Large", "text/plain", b"");
         }
         let Some((k, v)) = h.split_once(':') else { continue };
         let v = v.trim();
         if k.eq_ignore_ascii_case("origin") {
             origin = v.to_string();
+        } else if k.eq_ignore_ascii_case("host") {
+            host = v.to_ascii_lowercase();
+        } else if k.eq_ignore_ascii_case("sec-fetch-site") {
+            site = v.to_ascii_lowercase();
         } else if k.eq_ignore_ascii_case("sec-websocket-key") {
             ws_key = v.to_string();
         } else if k.eq_ignore_ascii_case("content-length") {
-            // Sound files (data URLs) go to /store: up to 1.5 MB as a file, about 2 MB as text.
-            len = v.parse().unwrap_or(0).min(4 << 20);
+            len = v.parse().unwrap_or(usize::MAX);
         }
     }
-    // Writes come from the app's own pages or from programs (no Origin); a site open in a browser could post here too.
-    let trusted = origin.is_empty() || origin == format!("http://127.0.0.1:{PORT}");
+    // DNS rebinding: a site whose name points at 127.0.0.1 still arrives with its own Host.
+    if host != format!("127.0.0.1:{PORT}") && host != format!("localhost:{PORT}") {
+        return respond(&mut s, "403 Forbidden", "text/plain", b"");
+    }
+    // Commands and writes come from the app's own pages or from programs. A page of another site gives itself away
+    // by its Origin (POST, WebSocket) or by Sec-Fetch-Site (any request, a GET from an <img> too).
+    let own = origin.is_empty() || origin == format!("http://127.0.0.1:{PORT}") || origin == format!("http://localhost:{PORT}");
+    let trusted = own && !matches!(site.as_str(), "cross-site" | "same-site");
+    let (path, query) = target.split_once('?').unwrap_or((&target, ""));
+    // Bodies: sound files (data URLs, about 2 MB as text) go to /store, everything else is small.
+    if len > if path == "/store" { 4 << 20 } else { 256 << 10 } {
+        return respond(&mut s, "413 Content Too Large", "text/plain", b"");
+    }
     let mut body = vec![0u8; len];
     r.read_exact(&mut body)?;
-    let (path, query) = target.split_once('?').unwrap_or((&target, ""));
 
     if method == "OPTIONS" {
         return respond(&mut s, "204 No Content", "text/plain", b"");
@@ -137,13 +169,19 @@ fn handle(mut s: TcpStream) -> std::io::Result<()> {
         "/settings" => serve(&mut s, "settings.html"),
         "/dock" => serve(&mut s, "dock.html"),
         "/menu" => serve(&mut s, "menu.html"),
-        "/api/status" => respond(&mut s, "200 OK", "application/json; charset=utf-8", crate::api::status().as_bytes()),
+        "/api/status" => respond_public(&mut s, "200 OK", "application/json; charset=utf-8", crate::api::status().as_bytes()),
         "/api/events" => crate::api::sse(s),
-        "/api/ws" if !ws_key.is_empty() => crate::api::websocket(s, &ws_key, trusted),
-        "/api/recent" => respond(&mut s, "200 OK", "application/json; charset=utf-8", crate::api::recent().as_bytes()),
-        "/api/featured" => respond(&mut s, "200 OK", "application/json; charset=utf-8", crate::api::featured().as_bytes()),
-        // Commands change the stream, so POST only: a GET can come from any page (an <img>) without an Origin.
-        "/api/push" | "/api/feature" | "/api/unfeature" if method != "POST" || !trusted => respond(&mut s, "403 Forbidden", "text/plain", b""),
+        "/api/ws" if !ws_key.is_empty() => {
+            // Frames wait as long as the client likes; writes keep their timeout.
+            s.set_read_timeout(None)?;
+            crate::api::websocket(s, &ws_key, trusted)
+        }
+        "/api/recent" => respond_public(&mut s, "200 OK", "application/json; charset=utf-8", crate::api::recent().as_bytes()),
+        "/api/featured" => respond_public(&mut s, "200 OK", "application/json; charset=utf-8", crate::api::featured().as_bytes()),
+        // Commands change the stream or the app, so POST only (a GET can come from an <img> of any page) and trusted.
+        "/api/push" | "/api/feature" | "/api/unfeature" | "/push" | "/cmd" if method != "POST" || !trusted => respond(&mut s, "403 Forbidden", "text/plain", b""),
+        // The proxy speaks for the app's pages only: other sites can't send YouTube requests from this PC.
+        "/proxy" if !trusted => respond(&mut s, "403 Forbidden", "text/plain", b""),
         "/api/push" => {
             crate::api::push(query, &body);
             respond(&mut s, "204 No Content", "text/plain", b"")
@@ -176,6 +214,7 @@ fn handle(mut s: TcpStream) -> std::io::Result<()> {
             respond(&mut s, "200 OK", "text/plain; charset=utf-8", &b)
         }
         "/events" => {
+            // CORS stays here: the OBS scenes (D:\\Twitch\\Overlay) read the YouTube relay from their own origin.
             s.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\nAccess-Control-Allow-Origin: *\r\nConnection: keep-alive\r\n\r\n: hi\n\n")?;
             s.flush()?;
             CLIENTS.lock().unwrap().push(s);
@@ -237,21 +276,23 @@ pub fn param(query: &str, key: &str) -> Option<String> {
     })
 }
 
+/// Percent-decoding on bytes: a raw multibyte character after "%" (sent by a program, not a browser) is kept as it
+/// is instead of slicing the string inside the character.
 fn decode(s: &str) -> String {
     let b = s.as_bytes();
+    let hex = |c: u8| (c as char).to_digit(16).map(|d| d as u8);
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;
     while i < b.len() {
         match b[i] {
             b'+' => out.push(b' '),
-            b'%' if i + 2 < b.len() => {
-                if let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
-                    out.push(v);
+            b'%' if i + 2 < b.len() => match (hex(b[i + 1]), hex(b[i + 2])) {
+                (Some(h), Some(l)) => {
+                    out.push(h << 4 | l);
                     i += 2;
-                } else {
-                    out.push(b'%');
                 }
-            }
+                _ => out.push(b'%'),
+            },
             c => out.push(c),
         }
         i += 1;
@@ -269,6 +310,10 @@ fn proxy(method: &str, url: &str, body: &[u8]) -> Result<(u16, Vec<u8>), String>
         return request("GET", "kick.com", &format!("/api/v2/channels/{slug}"), "Accept: application/json\r\n", b"");
     }
     let rest = url.strip_prefix("https://www.youtube.com/").ok_or("host not allowed")?;
+    // A decoded path with spaces or control characters (a forged request line or header) is refused.
+    if rest.bytes().any(|b| b <= b' ' || b == 0x7f) {
+        return Err("bad path".into());
+    }
     let path = format!("/{rest}");
     let mut headers = String::from("Accept-Language: uk-UA,uk;q=0.9,en;q=0.8\r\nCookie: SOCS=CAI; CONSENT=YES+cb\r\n");
     if method == "POST" {

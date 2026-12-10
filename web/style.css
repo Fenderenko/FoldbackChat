@@ -216,7 +216,8 @@ body.menu .it.ex, body.menu .it.ex svg { color: var(--danger, #ff8080); }
 /* ---------- badge pictures and 7TV paints ---------- */
 .msg .bi { height: 1.15em; width: auto; flex: none; border-radius: 2px; }
 /* A paint is the name's own fill: the text is transparent over it; its shadows come from the paint (filter). */
-.msg .nm.painted { color: transparent; -webkit-background-clip: text; background-clip: text; background-size: 100% 100%; text-shadow: none; }
+/* The name's own colour stays under the paint: a paint that doesn't load never leaves the name blank. */
+.msg .nm.painted { color: transparent; background-color: var(--c); -webkit-background-clip: text; background-clip: text; background-size: 100% 100%; text-shadow: none; }
 .msg .nm.painted.pimg { background-size: cover; background-position: center; }
 
 /* ---------- alerts source (/obs?alerts): one event at a time ---------- */

@@ -108,7 +108,8 @@
     return true;
   })();
 
-  FC.host = (c, v, extra = '') => fetch(`/cmd?c=${encodeURIComponent(c)}${v != null ? '&v=' + encodeURIComponent(v) : ''}${extra}`).catch(() => {});
+  // POST: the host takes commands only that way (a GET could come from an <img> on any site).
+  FC.host = (c, v, extra = '') => fetch(`/cmd?c=${encodeURIComponent(c)}${v != null ? '&v=' + encodeURIComponent(v) : ''}${extra}`, { method: 'POST' }).catch(() => {});
   FC.state = () => fetch('/state').then((r) => r.json()).catch(() => ({}));
 
   // ---------- language ----------
@@ -219,14 +220,16 @@
 
   // ---------- emotes (7TV, BTTV, FFZ; channel + global) ----------
   const EMO = new Map();
-  let emoteRoom = '';
+  let emoteKey = '', emoteGen = 0;
   async function j(url) { try { const r = await fetch(url); return r.ok ? r.json() : null; } catch { return null; } }
+  // Loaded again when the channel or a service switch changes; the set is swapped in whole when all answers are in,
+  // and the answers of an older load (a channel switched quickly) are dropped.
   FC.loadEmotes = async (roomId) => {
-    if (!roomId || roomId === emoteRoom) return;
-    emoteRoom = roomId;
-    EMO.clear();
-    const s = FC.s;
-    const add = (name, url) => { if (name && url && !EMO.has(name)) EMO.set(name, url); };
+    const s = FC.s, key = [roomId, s.e7tv, s.eBttv, s.eFfz].join('|');
+    if (!roomId || key === emoteKey) return;
+    emoteKey = key;
+    const gen = ++emoteGen, next = new Map();
+    const add = (name, url) => { if (name && url && !next.has(name)) next.set(name, url); };
     const jobs = [];
     if (s.e7tv) {
       jobs.push(j(`https://7tv.io/v3/users/twitch/${roomId}`).then((d) => (d?.emote_set?.emotes || []).forEach((e) => add(e.name, `https://cdn.7tv.app/emote/${e.id}/2x.webp`))));
@@ -242,6 +245,9 @@
       jobs.push(j('https://api.frankerfacez.com/v1/set/global').then(ffz));
     }
     await Promise.all(jobs);
+    if (gen !== emoteGen) return;
+    EMO.clear();
+    next.forEach((url, name) => EMO.set(name, url));
   };
   // Kick's channel 7TV set (7TV keeps Kick channels apart from Twitch ones); the global set is in EMO.
   const KEMO = new Map();
@@ -274,10 +280,12 @@
   FC.onClear = null;
   FC.emit = (m) => {
     const s = FC.s;
-    const login = (m.login || m.name || '').toLowerCase();
-    if (list(s.ignore).includes(login)) return;
+    // By login or by the shown name: on YouTube the login is a channel id that nobody types into a list.
+    const who = [m.login, m.name].map((x) => String(x || '').toLowerCase().replace(/^@/, '')).filter(Boolean);
+    const named = (l) => who.some((w) => l.includes(w));
+    if (named(list(s.ignore))) return;
     if (m.kind === 'chat') {
-      if (s.hideBots && list(s.bots).includes(login)) return;
+      if (s.hideBots && named(list(s.bots))) return;
       if (s.hideCommands && /^\s*!/.test(m.text)) return;
       if (s.hideLinks && /https?:\/\/|www\./i.test(m.text)) return;
     }
@@ -444,6 +452,18 @@
         }
         case 'USERNOTICE': {
           const kind = t['msg-id'] || '', u = user(m);
+          // A moderator's /announce: a chat line that stands out.
+          if (kind === 'announcement') {
+            const text = m.trailing || '';
+            FC.emit({ platform: 'tw', kind: 'chat', id: t.id, ...u, text, parts: twParts(text, t.emotes), highlighted: true, amount: FC.t('оголошення'), badges: {} });
+            break;
+          }
+          // A gifted (or Prime) sub that the viewer now pays for: no recipient, so not the "gifts a sub" wording.
+          if (/^(anon)?giftpaidupgrade$|^primepaidupgrade$/.test(kind)) {
+            const text = m.trailing || '';
+            FC.emit({ platform: 'tw', kind: 'sub', id: t.id, ...u, text, parts: twParts(text, t.emotes), amount: FC.t('продовжує підписку'), badges: {} });
+            break;
+          }
           const months = +t['msg-param-cumulative-months'] || 0, n = +t['msg-param-mass-gift-count'] || 0, viewers = +t['msg-param-viewerCount'] || 0;
           const note = kind === 'raid' ? FC.t('рейд · {n} глядачів', { n: viewers }) : /mystery/.test(kind) ? FC.t('дарує {n} підписок', { n }) : /gift/.test(kind) ? FC.t('дарує підписку {name}', { name: t['msg-param-recipient-display-name'] || '' }) : /sub/.test(kind) ? (months > 1 ? FC.t('підписка · {n} міс.', { n: months }) : FC.t('нова підписка')) : '';
           if (!note || t['msg-param-community-gift-id'] && /^subgift|^anonsubgift/.test(kind)) break;
@@ -451,8 +471,8 @@
           FC.emit({ platform: 'tw', kind: kind === 'raid' ? 'raid' : 'sub', id: t.id, ...u, text, parts: twParts(text, t.emotes), amount: note, badges: {} });
           break;
         }
-        case 'CLEARCHAT': FC.onClear && FC.onClear({ login: m.trailing || '' }); break;
-        case 'CLEARMSG': FC.onClear && FC.onClear({ id: t['target-msg-id'] }); break;
+        case 'CLEARCHAT': FC.onClear && FC.onClear({ login: m.trailing || '', platform: 'tw' }); break;
+        case 'CLEARMSG': FC.onClear && FC.onClear({ id: t['target-msg-id'], platform: 'tw' }); break;
       }
     };
     const watch = setInterval(() => { if (ws && ws.readyState === 1 && Date.now() - alive > 6 * 60e3) ws.close(); }, 30e3);
@@ -474,7 +494,12 @@
     m = v.match(/@([\w.\-]+)/) || v.match(/^([\w.\-]+)$/);
     return m ? `https://www.youtube.com/@${m[1]}/live` : '';
   };
-  const runsParts = (runs) => (runs || []).map((r) => (r.text != null ? { t: r.text } : r.emoji ? { img: r.emoji.image?.thumbnails?.slice(-1)[0]?.url, alt: r.emoji.shortcuts?.[0] || '' } : { t: '' }));
+  // An emoji without a picture stays as its text (":name:"), never an image with no address.
+  const runsParts = (runs) => (runs || []).map((r) => {
+    if (r.text != null) return { t: r.text };
+    const url = r.emoji?.image?.thumbnails?.slice(-1)[0]?.url, alt = r.emoji?.shortcuts?.[0] || '';
+    return url ? { img: url, alt } : { t: alt };
+  });
   const runsText = (runs) => (runs || []).map((r) => r.text ?? r.emoji?.shortcuts?.[0] ?? '').join('');
 
   FC.youtube = (input) => {
@@ -487,6 +512,7 @@
       setStatus('yt', 'wait', 'шукаю ефір');
       try {
         const res = await fetch('/proxy?u=' + encodeURIComponent(live));
+        if (stop) return;
         if (res.status === 404) { setStatus('yt', 'error', 'канал не знайдено'); return later(300e3, find); }
         const html = await res.text();
         const vid = (html.match(/<link rel="canonical" href="https:\/\/www\.youtube\.com\/watch\?v=([\w-]{11})"/) || [])[1];
@@ -494,26 +520,42 @@
         const ver = (html.match(/"clientVersion":"([\d.]+)"/) || [])[1] || '2.20241101.00.00';
         if (!vid || !key || !/"isLive(Now|Content)":true/.test(html)) { setStatus('yt', 'wait', 'не в ефірі'); return later(60e3, find); }
         const chat = await proxy(`https://www.youtube.com/live_chat?is_popout=1&v=${vid}`);
+        if (stop) return;
         const cont = (chat.match(/"continuation":"([^"]+)"/) || [])[1];
         if (!cont) { setStatus('yt', 'wait', 'чат вимкнено'); return later(60e3, find); }
         setStatus('yt', 'live', vid);
         poll(key, ver, cont, true);
-      } catch { setStatus('yt', 'error', 'немає зв’язку'); later(30e3, find); }
+      } catch { if (!stop) { setStatus('yt', 'error', 'немає зв’язку'); later(30e3, find); } }
     }
     async function poll(key, ver, cont, first) {
       if (stop) return;
       let d;
       try { d = JSON.parse(await proxy(`https://www.youtube.com/youtubei/v1/live_chat/get_live_chat?key=${key}&prettyPrint=false`, { context: { client: { clientName: 'WEB', clientVersion: ver } }, continuation: cont })); }
       catch { return later(5000, () => poll(key, ver, cont, false)); }
+      if (stop) return;
       const c = d?.continuationContents?.liveChatContinuation;
       if (!c) { setStatus('yt', 'wait', 'ефір завершено'); return later(30e3, find); }
       for (const a of c.actions || []) {
+        try { ytAction(a, first); } catch { /* one odd item: the rest and the next polls go on */ }
+      }
+      if (seen.size > 2000) seen = new Set([...seen].slice(-500));
+      const nx = c.continuations?.[0] || {};
+      const k = nx.invalidationContinuationData || nx.timedContinuationData || nx.reloadContinuationData;
+      if (!k?.continuation) { setStatus('yt', 'wait', 'ефір завершено'); return later(30e3, find); }
+      later(Math.min(5000, Math.max(1500, +k.timeoutMs || 3000)), () => poll(key, ver, k.continuation, false));
+    }
+    function ytAction(a, first) {
+        // Removed by a moderator: one message, or all of a person's (banned / timed out).
+        const del = a.markChatItemAsDeletedAction || a.removeChatItemAction;
+        if (del?.targetItemId) { if (FC.onClear) FC.onClear({ id: del.targetItemId, platform: 'yt' }); return; }
+        const ban = a.markChatItemsByAuthorAsDeletedAction || a.removeChatItemByAuthorAction;
+        if (ban?.externalChannelId) { if (FC.onClear) FC.onClear({ login: ban.externalChannelId, platform: 'yt' }); return; }
         const it = a.addChatItemAction?.item;
-        if (!it) continue;
+        if (!it) return;
         const r = it.liveChatTextMessageRenderer || it.liveChatPaidMessageRenderer || it.liveChatMembershipItemRenderer || it.liveChatPaidStickerRenderer;
-        if (!r || seen.has(r.id)) continue;
+        if (!r || seen.has(r.id)) return;
         seen.add(r.id);
-        if (first) continue; // backlog when the chat opens: not replayed
+        if (first) return; // backlog when the chat opens: not replayed
         const tips = (r.authorBadges || []).map((b) => b.liveChatAuthorBadgeRenderer?.tooltip || '').join(' ').toLowerCase();
         // A channel member's badge is a picture of the channel's own (customThumbnail).
         const memberImg = (r.authorBadges || []).map((b) => b.liveChatAuthorBadgeRenderer?.customThumbnail?.thumbnails?.slice(-1)[0]?.url).find(Boolean) || '';
@@ -525,13 +567,9 @@
           badges: { owner: /owner|власник/.test(tips), mod: /moderator|модератор/.test(tips), member: /member|спонсор|учасник/.test(tips), vip: false, sub: false },
           uid: r.authorExternalChannelId || '', badgeImgs: memberImg ? [{ src: memberImg, title: FC.t('спонсор') }] : [],
           amount: r.purchaseAmountText?.simpleText || (kind === 'member' ? FC.t('спонсорство') : ''),
+          // The channel owner's own messages are the streamer's ("no sound on own messages").
+          own: /owner|власник/.test(tips),
         });
-      }
-      if (seen.size > 2000) seen = new Set([...seen].slice(-500));
-      const nx = c.continuations?.[0] || {};
-      const k = nx.invalidationContinuationData || nx.timedContinuationData || nx.reloadContinuationData;
-      if (!k?.continuation) { setStatus('yt', 'wait', 'ефір завершено'); return later(30e3, find); }
-      later(Math.min(5000, Math.max(1500, +k.timeoutMs || 3000)), () => poll(key, ver, k.continuation, false));
     }
     find();
     yt = { stop: () => { stop = true; clearTimeout(timer); setStatus('yt', 'off'); } };
@@ -626,9 +664,9 @@
           });
           break;
         }
-        case 'App\\Events\\MessageDeletedEvent': if (FC.onClear) FC.onClear({ id: d.message?.id }); break;
-        case 'App\\Events\\UserBannedEvent': if (FC.onClear) FC.onClear({ login: d.user?.slug || d.user?.username || '' }); break;
-        case 'App\\Events\\ChatroomClearEvent': if (FC.onClear) FC.onClear({}); break;
+        case 'App\\Events\\MessageDeletedEvent': if (FC.onClear) FC.onClear({ id: d.message?.id, platform: 'kk' }); break;
+        case 'App\\Events\\UserBannedEvent': if (FC.onClear) FC.onClear({ login: d.user?.slug || d.user?.username || '', platform: 'kk' }); break;
+        case 'App\\Events\\ChatroomClearEvent': if (FC.onClear) FC.onClear({ platform: 'kk' }); break;
         case 'App\\Events\\SubscriptionEvent': emit('sub', d, d.username || '', d.months > 1 ? FC.t('підписка · {n} міс.', { n: d.months }) : FC.t('нова підписка')); break;
         case 'App\\Events\\GiftedSubscriptionsEvent': {
           const to = d.gifted_usernames || [];
