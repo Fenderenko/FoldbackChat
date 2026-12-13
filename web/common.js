@@ -25,12 +25,14 @@
     // Featured message (the /obs?featured source): seconds on screen (0 — until taken off), size against the chat
     featSec: 10, featScale: 1.4,
     // Alerts (the /obs?alerts source): 'card' in the middle or 'bar' from the top, seconds each
-    alertStyle: 'card', alertSec: 6, hideBots: true, hideCommands: false, hideLinks: false, showReplies: true,
+    alertStyle: 'card', alertSec: 6,
+    // Filters and replies
+    hideBots: true, hideCommands: false, hideLinks: false, showReplies: true,
     bots: 'streamelements, nightbot, moobot, streamlabs, soundalerts, sery_bot, wizebot, fossabot, commanderroot',
     ignore: '',
     // Highlights
     mentions: '', hlWords: '', hlFirst: true, hlMods: true, hlEvents: true, hlPoints: true, hlStyle: 'ring',
-    // Viewers with their own colour and mark: [{ login, color, mark }]
+    // People with their own colour, mark and note (the note shows in the dock): [{ login, color, mark, note }]
     people: [],
     // Emotes
     e7tv: true, eBttv: true, eFfz: true,
@@ -38,12 +40,36 @@
     volume: 0.6, cooldown: 2, quietOwn: true,
     snd: { msg: 'kalimba', first: 'bell', mention: 'ping', event: 'arp' },
     vol: { msg: 0.5, first: 0.8, mention: 0.9, event: 0.8 },
-    // Scenes
-    relay: true,
+    // YouTube relay to scenes that listen to /events (off unless asked for)
+    relay: false,
+    // Filters: banned words — 'mask' (dots instead of the word) or 'hide' (the whole message); repeats — the same
+    // text again within 30 s adds "×N" to the first line; delay — seconds a message waits before it shows (a
+    // moderator's deletion in that time means it never shows)
+    banned: '', bannedMode: 'mask', repeats: false, delay: 0,
+    // Time: '24' or '12' hours, with seconds or not
+    timeFmt: '24', timeSec: false,
+    // Twitch Shared Chat: messages from the other channels — 'mark' (the channel's name by the nick), 'plain', 'hide'
+    shared: 'mark',
+    // Names: dark Twitch colours lifted for the dark cards; pronouns from pronouns.alejo.io (Twitch only)
+    readable: true, pronouns: false,
+    // Recent messages when the chat connects (Twitch through recent-messages.robotty.de, YouTube's own backlog)
+    history: false,
+    // All sounds and reading aloud off (hotkey or the sounds page)
+    mute: false,
+    // Reading aloud (Windows voices): which messages, the voice, speed, volume, the longest text
+    tts: false, ttsMentions: true, ttsFirst: false, ttsEvents: true, ttsPeople: false, ttsAll: false, ttsName: true,
+    ttsVoice: '', ttsRate: 1, ttsVol: 0.8, ttsMax: 150,
+    // The /obs source may keep values of its own for the keys in FC.OBS_KEYS (obsOwn on): { key: value }
+    obsOwn: false, obs: {},
+    // Alerts source size against the chat text
+    alertScale: 1.4,
     // Window theme (settings, dock): a key of FC.THEMES; uiBg / uiAccent for «custom»
     uiTheme: 'hole', uiBg: '#14161a', uiAccent: '#7ee0c3',
   };
 
+  // This page is the OBS source (/obs): it may use values of its own (FC.OBS_KEYS) instead of the overlay's.
+  FC.IS_OBS = location.pathname === '/obs' || new URLSearchParams(location.search).has('obs');
+  FC.OBS_KEYS = ['showHeader', 'maxMsgs', 'fade', 'idleHide', 'delay', 'font', 'cardT', 'panelT', 'newestTop', 'showTime'];
   // Colours of the first (navy) theme: kept only where the user changed them, the rest follow the new defaults.
   const NAVY = { accent: '#3cc6dc', text: '#e8f1f2', cardColor: '#0d1b2a', panelColor: '#0d1b2a' };
   FC.load = () => {
@@ -57,6 +83,8 @@
     const out = { ...FC.DEF, ...s, snd: { ...FC.DEF.snd, ...(s.snd || {}) }, vol: { ...FC.DEF.vol, ...(s.vol || {}) } };
     // Sounds that are gone (0.1.5 dropped the harsh ones) fall back to the defaults.
     for (const ev of Object.keys(out.snd)) if (!['off', 'custom'].includes(out.snd[ev]) && FC.SOUNDS && !FC.SOUNDS[out.snd[ev]]) out.snd[ev] = FC.DEF.snd[ev];
+    if (!out.obs || typeof out.obs !== 'object') out.obs = {};
+    if (FC.IS_OBS && out.obsOwn) for (const k of FC.OBS_KEYS) if (k in out.obs) out[k] = out.obs[k];
     return out;
   };
   FC.s = FC.load();
@@ -95,6 +123,9 @@
   // On load: the files win; settings and sounds that exist only in the page storage (before 0.1.2) go to the files.
   // Resolves to false when there is no host (the pages opened from web/ for a check).
   FC.SND_EVENTS = ['msg', 'first', 'mention', 'event'];
+  FC.pullSounds = async () => {
+    for (const ev of FC.SND_EVENTS) { const f = await FC.store('snd.' + ev); if (f != null && f !== local('fc.snd.' + ev)) keep('fc.snd.' + ev, f); }
+  };
   FC.ready = (async () => {
     const file = await FC.store('settings');
     if (file == null) return false;
@@ -207,7 +238,8 @@
     if (p && p.color) return p.color;
     if (s.nameMode === 'mono') return s.accent;
     if (s.nameMode === 'twitch' && /^#[0-9a-f]{6}$/i.test(m.color || '')) {
-      // Lift dark Twitch colours so they read on the dark cards.
+      // Lift dark Twitch colours so they read on the dark cards (unless switched off).
+      if (s.readable === false) return m.color;
       const n = parseInt(m.color.slice(1), 16), r = n >> 16, g = (n >> 8) & 255, b = n & 255;
       const l = (Math.max(r, g, b) + Math.min(r, g, b)) / 510;
       return l < 0.55 ? `color-mix(in oklab, ${m.color} 65%, white)` : m.color;
@@ -288,13 +320,61 @@
       if (s.hideBots && named(list(s.bots))) return;
       if (s.hideCommands && /^\s*!/.test(m.text)) return;
       if (s.hideLinks && /https?:\/\/|www\./i.test(m.text)) return;
+      if (m.shared && s.shared === 'hide') return;
     }
+    if (replaying) m.history = true;
     m.parts = withEmotes(m.parts || [{ t: m.text || '' }], m.platform === 'kk');
+    // Banned words: whole words, any case; "*" at the end of a word matches any ending.
+    const bw = bannedRe(s.banned);
+    if (bw && bw.test(m.text || '')) {
+      if (s.bannedMode === 'hide') return;
+      const mask = (x) => x.replace(bw, (w) => '•'.repeat(Math.min(8, Array.from(w).length)));
+      m.text = mask(m.text);
+      m.parts = m.parts.map((p) => (p.img ? p : { t: mask(p.t) }));
+    }
     const low = (m.text || '').toLowerCase();
     m.mention = m.kind === 'chat' && [...(list(s.mentions).length ? list(s.mentions) : list(s.twitch)), ...list(s.hlWords)].some((w) => w && low.includes(w));
     m.own = !!m.own;
     subs.forEach((f) => f(m));
   };
+
+  let replaying = false, bannedKey = null, bannedCache = null;
+  const bannedRe = (src) => {
+    if (src === bannedKey) return bannedCache;
+    bannedKey = src;
+    const words = list(src).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, (c) => (c === '*' ? '*' : '\\' + c)).replace(/\*/g, '[\\p{L}\\p{N}_]*'));
+    bannedCache = words.length ? new RegExp(`(?<![\\p{L}\\p{N}_])(?:${words.join('|')})(?![\\p{L}\\p{N}_])`, 'giu') : null;
+    return bannedCache;
+  };
+  // Replays recent messages as history (no sounds, no reading aloud, their own time).
+  FC.replay = (f) => { replaying = true; try { f(); } finally { replaying = false; } };
+
+  // Pronouns (pronouns.alejo.io; Twitch logins), cached: "she/her", "" when none is set.
+  let PRON = null;
+  const PRON_USERS = new Map();
+  FC.pronoun = (login) => {
+    login = String(login || '').toLowerCase();
+    if (!login) return Promise.resolve('');
+    if (!PRON_USERS.has(login)) {
+      PRON_USERS.set(login, (async () => {
+        PRON = PRON || j('https://api.pronouns.alejo.io/v1/pronouns').then((d) => d || {});
+        const [all, u] = await Promise.all([PRON, j('https://api.pronouns.alejo.io/v1/users/' + encodeURIComponent(login))]);
+        const a = all[u?.pronoun_id], b = all[u?.alt_pronoun_id];
+        if (!a) return '';
+        return (b ? `${a.subject}/${b.subject}` : a.singular ? a.subject : `${a.subject}/${a.object}`).toLowerCase();
+      })());
+      if (PRON_USERS.size > 3000) PRON_USERS.delete(PRON_USERS.keys().next().value);
+    }
+    return PRON_USERS.get(login);
+  };
+  // Twitch Shared Chat: the login of the channel a message came from, by room id (ivr.fi), cached.
+  const ROOMS = new Map();
+  FC.roomName = (id) => {
+    if (!ROOMS.has(id)) ROOMS.set(id, j('https://api.ivr.fi/v2/twitch/user?id=' + encodeURIComponent(id)).then((d) => (Array.isArray(d) && d[0] ? d[0].displayName || d[0].login : '')));
+    return ROOMS.get(id);
+  };
+  // A time of day as the settings ask for it: 24 or 12 hours, with seconds or not.
+  FC.time = (d) => d.toLocaleTimeString(FC.lang(), { hour: String(FC.s.timeFmt) === '12' ? 'numeric' : '2-digit', minute: '2-digit', ...(FC.s.timeSec ? { second: '2-digit' } : {}), hour12: String(FC.s.timeFmt) === '12' });
 
   // ---------- local API (docs/API.md) ----------
   // A message as the API gives it out, and back: the dock and the featured source draw what the API sends.
@@ -399,6 +479,7 @@
   FC.statusText = (v, note) => FC.t({ live: 'на зв’язку', wait: note || 'зачекай', error: note || 'помилка', off: 'вимкнено' }[v] || '');
 
   let tw = null;
+  const historyDone = new Set();
   FC.twitch = (channel) => {
     if (tw) { tw.close(); tw = null; }
     channel = String(channel || '').toLowerCase().replace(/^#|^@/, '').trim();
@@ -418,13 +499,23 @@
       ws.onclose = () => { clearTimeout(joined); if (dead) return; setStatus('tw', 'wait', 'перепідключення'); timer = setTimeout(connect, backoff); backoff = Math.min(backoff * 2, 30000); };
       ws.onerror = () => ws.close();
     };
+    const seenShared = new Set();
+    // Recent messages once per channel and page (opt-in): a third-party service keeps them (the channel name is sent).
+    const recent = async () => {
+      if (!FC.s.history || historyDone.has(channel)) return;
+      historyDone.add(channel);
+      const n = Math.min(100, Math.max(10, (FC.s.maxMsgs | 0) * 2));
+      const d = await j(`https://recent-messages.robotty.de/api/v2/recent-messages/${encodeURIComponent(channel)}?limit=${n}&hide_moderated_messages=true`);
+      if (dead || !Array.isArray(d?.messages)) return;
+      FC.replay(() => { for (const l of d.messages) { const x = parse(l); if (x.command === 'PRIVMSG' || x.command === 'USERNOTICE') handle(x); } });
+    };
     const user = (m) => { const login = m.tags.login || m.prefix.split('!')[0] || ''; return { login, name: m.tags['display-name'] || login, color: m.tags.color || '', uid: m.tags['user-id'] || '', badgeTags: m.tags.badges || '' }; };
     const handle = (m) => {
       const t = m.tags;
       switch (m.command) {
         case 'PING': ws.send('PONG :' + (m.trailing || 'tmi.twitch.tv')); break;
         case 'RECONNECT': ws.close(); break;
-        case 'ROOMSTATE': setStatus('tw', 'live', '#' + channel); FC.roomId = t['room-id']; FC.loadEmotes(t['room-id']); FC.loadBadges(channel); break;
+        case 'ROOMSTATE': setStatus('tw', 'live', '#' + channel); FC.roomId = t['room-id']; FC.loadEmotes(t['room-id']); FC.loadBadges(channel); recent(); break;
         case 'PRIVMSG': {
           let text = m.trailing || '';
           if (text.startsWith('\x01ACTION ')) text = text.slice(8).replace(/\x01$/, '');
@@ -439,8 +530,14 @@
             if (lead && [t['reply-parent-display-name'], t['reply-parent-user-login']].some((x) => x && x.toLowerCase() === lead[1].toLowerCase())) parts[0] = { t: parts[0].t.slice(lead[0].length) };
           }
           const mid = t['msg-id'] || '';
+          // Shared Chat: a message from another channel of the session carries that channel's room id.
+          const shared = t['source-room-id'] && t['room-id'] && t['source-room-id'] !== t['room-id'] ? t['source-room-id'] : '';
+          // Twitch sends a shared message once per channel; the copies in our channel are skipped by their source id.
+          if (t['source-id'] && t['source-id'] !== t.id && seenShared.has(t['source-id'])) break;
+          if (t['source-id']) { seenShared.add(t['source-id']); if (seenShared.size > 500) seenShared.delete(seenShared.values().next().value); }
           FC.emit({
-            platform: 'tw', kind: t.bits ? 'bits' : 'chat', id: t.id, ...u, text, parts, reply,
+            platform: 'tw', kind: t.bits ? 'bits' : 'chat', id: t.id, ...u, text, parts, reply, shared,
+            at: replaying ? +t['rm-received-ts'] || +t['tmi-sent-ts'] || undefined : undefined,
             first: t['first-msg'] === '1', own: u.login === own,
             badges: { owner: /broadcaster\//.test(b), mod: t.mod === '1', vip: /vip\//.test(b), sub: t.subscriber === '1' },
             amount: t.bits ? FC.t('{n} бітів', { n: t.bits }) : '',
@@ -555,14 +652,19 @@
         const r = it.liveChatTextMessageRenderer || it.liveChatPaidMessageRenderer || it.liveChatMembershipItemRenderer || it.liveChatPaidStickerRenderer;
         if (!r || seen.has(r.id)) return;
         seen.add(r.id);
-        if (first) return; // backlog when the chat opens: not replayed
+        // The backlog when the chat opens: shown as history only when asked for.
+        if (first && !FC.s.history) return;
+        if (first) { FC.replay(() => ytItem(it, r)); return; }
+        ytItem(it, r);
+    }
+    function ytItem(it, r) {
         const tips = (r.authorBadges || []).map((b) => b.liveChatAuthorBadgeRenderer?.tooltip || '').join(' ').toLowerCase();
         // A channel member's badge is a picture of the channel's own (customThumbnail).
         const memberImg = (r.authorBadges || []).map((b) => b.liveChatAuthorBadgeRenderer?.customThumbnail?.thumbnails?.slice(-1)[0]?.url).find(Boolean) || '';
         const kind = it.liveChatTextMessageRenderer ? 'chat' : it.liveChatMembershipItemRenderer ? 'member' : 'superchat';
         const runs = r.message?.runs || r.headerSubtext?.runs || [];
         FC.emit({
-          platform: 'yt', kind, id: r.id, login: r.authorExternalChannelId || r.authorName?.simpleText, name: (r.authorName?.simpleText || 'YouTube').replace(/^@/, ''),
+          platform: 'yt', kind, id: r.id, at: r.timestampUsec ? Math.round(+r.timestampUsec / 1000) : undefined, login: r.authorExternalChannelId || r.authorName?.simpleText, name: (r.authorName?.simpleText || 'YouTube').replace(/^@/, ''),
           text: runsText(runs), parts: runsParts(runs),
           badges: { owner: /owner|власник/.test(tips), mod: /moderator|модератор/.test(tips), member: /member|спонсор|учасник/.test(tips), vip: false, sub: false },
           uid: r.authorExternalChannelId || '', badgeImgs: memberImg ? [{ src: memberImg, title: FC.t('спонсор') }] : [],
@@ -765,6 +867,8 @@
   const audioEls = {};
   FC.play = (event, force) => {
     const s = FC.s, name = s.snd[event], v = (s.vol[event] ?? 0.6) * s.volume;
+    // "Mute" is for the streamer's ears: the alerts source in OBS keeps its sound; the settings' ▶ always plays.
+    if (s.mute && !force && !FC.IS_OBS) return;
     if (!name || name === 'off' || !v) return;
     try {
       if (name === 'custom') {
@@ -775,7 +879,6 @@
         a.volume = Math.min(1, v); a.currentTime = 0; a.play().catch(() => {});
       } else FC.SOUNDS[name]?.play(v);
     } catch { /* audio unavailable */ }
-    void force;
   };
 
   // ---------- relay to the OBS scenes ----------

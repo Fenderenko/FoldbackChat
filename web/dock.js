@@ -66,6 +66,10 @@
     n.title = t('Лише ця людина');
     n.onclick = (e) => { e.stopPropagation(); setPerson(el.dataset.login, m.name); };
     el.appendChild(n);
+    // The streamer's own mark and note for this person.
+    const who = FC.person(m);
+    if (who?.mark) { const x = document.createElement('span'); x.className = 'bd'; x.textContent = who.mark; el.appendChild(x); }
+    if (who?.note) { const x = document.createElement('span'); x.className = 'note'; x.textContent = who.note; el.appendChild(x); }
     if (m.amount) { const x = document.createElement('span'); x.className = 'am'; x.textContent = m.amount; el.appendChild(x); }
     const x = document.createElement('span');
     x.className = 'x';

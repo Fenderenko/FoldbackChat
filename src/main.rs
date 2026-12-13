@@ -43,7 +43,10 @@ use windows::{
         UI::{
             HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForWindow, SetProcessDpiAwarenessContext},
             Input::KeyboardAndMouse::{HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, MOD_WIN, RegisterHotKey, UnregisterHotKey},
-            Shell::{NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFY_ICON_MESSAGE, NOTIFYICONDATAW, ShellExecuteW, Shell_NotifyIconW},
+            Shell::{
+                NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_INFO, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFY_ICON_MESSAGE, NOTIFYICONDATAW, QUNS_RUNNING_D3D_FULL_SCREEN, SHQueryUserNotificationState,
+                ShellExecuteW, Shell_NotifyIconW,
+            },
             WindowsAndMessaging::*,
         },
     },
@@ -55,8 +58,12 @@ const WM_TRAY: u32 = WM_APP + 2;
 /// Sent by a second copy: open the settings of the running one.
 const WM_OPEN: u32 = WM_APP + 3;
 const TIMER_TOP: usize = 1;
+/// "Peek" showed a hidden chat for a moment: this timer hides it again.
+const TIMER_PEEK: usize = 2;
 const RUN_KEY: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
-const HK_DEFAULT: [&str; 3] = ["Alt+Shift+C", "Alt+Shift+X", "Alt+Shift+S"];
+/// Hotkeys: show / hide, lock, settings, peek, sounds off / on, clear, take the featured message off, hush the reading.
+const HK_N: usize = 8;
+const HK_DEFAULT: [&str; HK_N] = ["Alt+Shift+C", "Alt+Shift+X", "Alt+Shift+S", "Alt+Shift+Z", "-", "-", "-", "-"];
 
 static MAIN: AtomicIsize = AtomicIsize::new(0);
 /// WM_CMD carries a pointer to a String; this token in wParam (random per start) proves the message came from our own
@@ -95,8 +102,12 @@ struct App {
     frame: HWND,
     /// Language of the host's own texts ("uk", "en"), set by the pages.
     lang: String,
-    hk: [String; 3],
-    hk_busy: [bool; 3],
+    hk: [String; HK_N],
+    hk_busy: [bool; HK_N],
+    /// The chat window is left out of screen capture (OBS display capture, recorders).
+    nocap: bool,
+    /// The "exclusive fullscreen covers the chat" tip was shown (once per run).
+    fs_tip: bool,
     taskbar_msg: u32,
     icon: HICON,
     /// Tray tip: the app name and the state of each channel, set by the overlay page.
@@ -113,7 +124,24 @@ struct App {
 
 const TR_LANGS: [&str; 8] = ["en", "de", "fr", "es", "pt", "pl", "it", "tr"];
 /// Host texts: Ukrainian key, then the languages of TR_LANGS in order.
-const TR: [(&str, [&str; 8]); 9] = [
+const TR: [(&str, [&str; 8]); 11] = [
+    (
+        "Гра на весь екран перекриває чат",
+        ["The fullscreen game covers the chat", "Das Vollbildspiel verdeckt den Chat", "Le jeu en plein écran cache le chat", "El juego a pantalla completa tapa el chat", "O jogo em tela cheia cobre o chat", "Gra na pełnym ekranie zasłania czat", "Il gioco a schermo intero copre la chat", "Tam ekran oyun sohbeti kapatıyor"],
+    ),
+    (
+        "Переведи гру у вікно без рамок (borderless) — тоді чат буде видно поверх неї.",
+        [
+            "Switch the game to borderless windowed mode, and the chat will show over it.",
+            "Stell das Spiel auf randloses Fenster (borderless) um, dann ist der Chat darüber zu sehen.",
+            "Passe le jeu en fenêtré sans bordure (borderless) : le chat s'affichera par-dessus.",
+            "Pon el juego en ventana sin bordes (borderless) y el chat se verá encima.",
+            "Coloque o jogo em janela sem bordas (borderless) e o chat aparecerá por cima.",
+            "Przełącz grę w okno bez ramek (borderless) — wtedy czat będzie widoczny nad nią.",
+            "Metti il gioco in finestra senza bordi (borderless) e la chat apparirà sopra.",
+            "Oyunu kenarlıksız pencere (borderless) moduna al; sohbet üstünde görünür.",
+        ],
+    ),
     ("Налаштування", ["Settings", "Einstellungen", "Paramètres", "Ajustes", "Configurações", "Ustawienia", "Impostazioni", "Ayarlar"]),
     ("Показувати чат", ["Show chat", "Chat anzeigen", "Afficher le chat", "Mostrar el chat", "Mostrar o chat", "Pokazuj czat", "Mostra la chat", "Sohbeti göster"]),
     (
@@ -273,7 +301,7 @@ fn main() {
         let taskbar_msg = RegisterWindowMessageW(w!("TaskbarCreated"));
         migrate_old_name();
         let hk = load_hotkeys();
-        let (rect, locked, shown, per_game, obs_only) = load_window();
+        let (rect, locked, shown, per_game, obs_only, nocap) = load_window();
         let games = load_games();
         let lang = std::fs::read_to_string(data_dir().join("lang.txt")).unwrap_or_default().trim().to_string();
         app(|a| {
@@ -287,6 +315,7 @@ fn main() {
             a.per_game = per_game;
             a.games = games;
             a.obs_only = obs_only;
+            a.nocap = nocap;
             a.lang = lang;
         });
         // Any value that differs per start will do: the clock's nanoseconds and the process id.
@@ -313,6 +342,7 @@ fn main() {
             });
         }
         create_overlay_window(rect);
+        apply_nocap();
         update_state();
         create_env();
         SetTimer(Some(main), TIMER_TOP, 2000, None);
@@ -327,7 +357,7 @@ fn main() {
 
 // ---------- persistence ----------
 
-fn load_hotkeys() -> [String; 3] {
+fn load_hotkeys() -> [String; HK_N] {
     let s = std::fs::read_to_string(data_dir().join("hotkeys.txt")).unwrap_or_default();
     let mut l = s.lines();
     std::array::from_fn(|i| l.next().map(str::trim).filter(|x| !x.is_empty()).unwrap_or(HK_DEFAULT[i]).to_string())
@@ -338,18 +368,18 @@ fn save_hotkeys() {
     let _ = std::fs::write(data_dir().join("hotkeys.txt"), s);
 }
 
-/// window.txt "x y w h locked shown per_game obs_only": usual window rect in screen pixels and the flags.
+/// window.txt "x y w h locked shown per_game obs_only nocap": usual window rect in screen pixels and the flags.
 /// Default: right side of the primary screen.
-fn load_window() -> (RECT, bool, bool, bool, bool) {
+fn load_window() -> (RECT, bool, bool, bool, bool, bool) {
     let s = std::fs::read_to_string(data_dir().join("window.txt")).unwrap_or_default();
     let v: Vec<i32> = s.split_whitespace().filter_map(|x| x.parse().ok()).collect();
     let flag = |i: usize| v.get(i).is_some_and(|&x| x != 0);
     if v.len() >= 6 && v[2] > 80 && v[3] > 80 {
         let r = RECT { left: v[0], top: v[1], right: v[0] + v[2], bottom: v[1] + v[3] };
         // A monitor unplugged since: the saved place is off every screen, so the chat comes back to the default one.
-        return (if on_screen(&r) { r } else { default_rect() }, flag(4), flag(5), flag(6), flag(7));
+        return (if on_screen(&r) { r } else { default_rect() }, flag(4), flag(5), flag(6), flag(7), flag(8));
     }
-    (default_rect(), false, true, false, false)
+    (default_rect(), false, true, false, false, false)
 }
 
 /// Some part of the rect is on a connected monitor.
@@ -383,11 +413,61 @@ fn default_rect() -> RECT {
 }
 
 fn save_window() {
-    let (r, locked, shown, per_game, obs_only) = app(|a| (a.base, a.locked, a.shown, a.per_game, a.obs_only));
+    let (r, locked, shown, per_game, obs_only, nocap) = app(|a| (a.base, a.locked, a.shown, a.per_game, a.obs_only, a.nocap));
     let _ = std::fs::write(
         data_dir().join("window.txt"),
-        format!("{} {} {} {} {} {} {} {}", r.left, r.top, r.right - r.left, r.bottom - r.top, locked as u8, shown as u8, per_game as u8, obs_only as u8),
+        format!("{} {} {} {} {} {} {} {} {}", r.left, r.top, r.right - r.left, r.bottom - r.top, locked as u8, shown as u8, per_game as u8, obs_only as u8, nocap as u8),
     );
+}
+
+/// "Hide from screen capture": OBS display capture, Discord and recorders get nothing where the chat is.
+fn apply_nocap() {
+    let (ov, on) = app(|a| (a.ov, a.nocap));
+    unsafe {
+        let _ = SetWindowDisplayAffinity(ov, if on { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE });
+    }
+}
+
+/// Peek: the page shows its last messages for a few seconds; a hidden window shows for that time too.
+fn peek() {
+    exec_overlay("window.fcKey&&fcKey('peek')");
+    let (main, ov, ctl, shown) = app(|a| (a.main, a.ov, a.ov_ctl.clone(), a.shown));
+    if shown {
+        return;
+    }
+    unsafe {
+        let _ = ShowWindow(ov, SW_SHOWNOACTIVATE);
+        if let Some(c) = ctl {
+            let _ = c.SetIsVisible(true);
+        }
+        SetTimer(Some(main), TIMER_PEEK, 6500, None);
+    }
+}
+
+/// A tray balloon (Windows notification) with a title and a text.
+fn balloon(title: &str, text: &str) {
+    let main = app(|a| a.main);
+    let mut nid = NOTIFYICONDATAW { cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32, hWnd: main, uID: 1, uFlags: NIF_INFO, dwInfoFlags: NIIF_INFO, ..Default::default() };
+    for (i, c) in title.encode_utf16().take(nid.szInfoTitle.len() - 1).enumerate() {
+        nid.szInfoTitle[i] = c;
+    }
+    for (i, c) in text.encode_utf16().take(nid.szInfo.len() - 1).enumerate() {
+        nid.szInfo[i] = c;
+    }
+    unsafe {
+        let _ = Shell_NotifyIconW(NIM_MODIFY, &nid);
+    }
+}
+
+/// A game in exclusive fullscreen (Direct3D) covers every window: the streamer is told once how to fix it.
+fn fullscreen_tip() {
+    if app(|a| a.fs_tip || !a.shown) {
+        return;
+    }
+    if unsafe { SHQueryUserNotificationState() }.is_ok_and(|q| q == QUNS_RUNNING_D3D_FULL_SCREEN) {
+        app(|a| a.fs_tip = true);
+        balloon(tr("Гра на весь екран перекриває чат"), tr("Переведи гру у вікно без рамок (borderless) — тоді чат буде видно поверх неї."));
+    }
 }
 
 /// "With OBS": the chat follows OBS — shown when it starts, hidden when it closes; in between the keys still work.
@@ -591,7 +671,8 @@ fn set_autostart(on: bool) {
 
 /// Host state for the pages (/state), also pushed to the overlay.
 fn update_state() {
-    let (locked, shown, hk, per_game, game, games, obs_only, busy) = app(|a| (a.locked, a.shown, a.hk.clone(), a.per_game, a.game.clone(), a.games.iter().map(|g| g.0.clone()).collect::<Vec<_>>(), a.obs_only, a.hk_busy));
+    let (locked, shown, hk, per_game, game, games, obs_only, busy, nocap) =
+        app(|a| (a.locked, a.shown, a.hk.clone(), a.per_game, a.game.clone(), a.games.iter().map(|g| g.0.clone()).collect::<Vec<_>>(), a.obs_only, a.hk_busy, a.nocap));
     let esc = |s: &str| s.replace('\\', "\\\\").replace('"', "\\\"");
     let games = games.iter().map(|g| format!("\"{}\"", esc(g))).collect::<Vec<_>>().join(",");
     let mons = monitors();
@@ -599,15 +680,11 @@ fn update_state() {
     let here = unsafe { MonitorFromWindow(ov, MONITOR_DEFAULTTONEAREST) };
     let monitor = mons.iter().position(|m| m.0 == here).map_or(-1, |i| i as i64);
     let mons = mons.iter().map(|(_, r, p)| format!("{{\"w\":{},\"h\":{},\"primary\":{p}}}", r.right - r.left, r.bottom - r.top)).collect::<Vec<_>>().join(",");
+    let hk = hk.iter().map(|k| format!("\"{}\"", esc(k))).collect::<Vec<_>>().join(",");
+    let busy = busy.iter().map(|b| b.to_string()).collect::<Vec<_>>().join(",");
     let json = format!(
-        "{{\"locked\":{locked},\"shown\":{shown},\"autostart\":{},\"hk\":[\"{}\",\"{}\",\"{}\"],\"hkbusy\":[{},{},{}],\"pergame\":{per_game},\"game\":\"{}\",\"games\":[{games}],\"obsonly\":{obs_only},\"monitors\":[{mons}],\"monitor\":{monitor},\"accent\":\"#{:06x}\",\"light\":{},\"version\":\"{}\",\"port\":{}}}",
+        "{{\"locked\":{locked},\"shown\":{shown},\"autostart\":{},\"hk\":[{hk}],\"hkbusy\":[{busy}],\"pergame\":{per_game},\"game\":\"{}\",\"games\":[{games}],\"obsonly\":{obs_only},\"nocap\":{nocap},\"monitors\":[{mons}],\"monitor\":{monitor},\"accent\":\"#{:06x}\",\"light\":{},\"version\":\"{}\",\"port\":{}}}",
         autostart(),
-        esc(&hk[0]),
-        esc(&hk[1]),
-        esc(&hk[2]),
-        busy[0],
-        busy[1],
-        busy[2],
         esc(&game),
         win_accent(),
         reg_dword(PERSONALIZE, w!("AppsUseLightTheme")).is_some_and(|v| v != 0),
@@ -640,7 +717,7 @@ fn parse_hotkey(s: &str) -> Option<(HOT_KEY_MODIFIERS, u32)> {
 /// "-" is no key. A key another app already holds can't be registered: `hk_busy` tells the settings page.
 fn register_hotkeys() {
     let (main, hk) = app(|a| (a.main, a.hk.clone()));
-    let mut busy = [false; 3];
+    let mut busy = [false; HK_N];
     for (i, s) in hk.iter().enumerate() {
         unsafe {
             let _ = UnregisterHotKey(Some(main), i as i32 + 1);
@@ -805,6 +882,13 @@ fn command(q: &str) {
         Some("pergame") => set_per_game(flag(app(|a| a.per_game))),
         Some("forget") => forget_game(&v),
         Some("obsonly") => set_obs_only(flag(app(|a| a.obs_only))),
+        Some("nocap") => {
+            let on = flag(app(|a| a.nocap));
+            app(|a| a.nocap = on);
+            apply_nocap();
+            save_window();
+            update_state();
+        }
         Some("hkreset") => {
             app(|a| a.hk = HK_DEFAULT.map(String::from));
             save_hotkeys();
@@ -834,12 +918,12 @@ fn command(q: &str) {
             }
         }
         Some("hk") => {
-            if let Some(i) = net::param(q, "id").and_then(|s| s.parse::<usize>().ok()).filter(|&i| i < 3) {
+            if let Some(i) = net::param(q, "id").and_then(|s| s.parse::<usize>().ok()).filter(|&i| i < HK_N) {
                 // A key another action already uses: the two swap, as nothing may hold one key twice.
                 app(|a| {
                     let old = std::mem::replace(&mut a.hk[i], v.clone());
                     if v != "-"
-                        && let Some(j) = (0..3).find(|&j| j != i && a.hk[j].eq_ignore_ascii_case(&v))
+                        && let Some(j) = (0..HK_N).find(|&j| j != i && a.hk[j].eq_ignore_ascii_case(&v))
                     {
                         a.hk[j] = old;
                     }
@@ -1309,6 +1393,11 @@ extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LR
                     1 => set_shown(!app(|a| a.shown)),
                     2 => set_locked(!app(|a| a.locked)),
                     3 => toggle_settings(),
+                    4 => peek(),
+                    5 => exec_overlay("window.fcKey&&fcKey('mute')"),
+                    6 => exec_overlay("window.fcKey&&fcKey('clear')"),
+                    7 => exec_overlay("window.fcKey&&fcKey('unfeature')"),
+                    8 => exec_overlay("window.fcKey&&fcKey('hush')"),
                     _ => {}
                 }
                 LRESULT(0)
@@ -1333,6 +1422,18 @@ extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LR
                     let _ = SetWindowPos(ov, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
                     follow_game();
                     passthrough_webview();
+                    fullscreen_tip();
+                }
+                LRESULT(0)
+            }
+            WM_TIMER if wp.0 == TIMER_PEEK => {
+                let _ = KillTimer(Some(hwnd), TIMER_PEEK);
+                let (ov, ctl, shown) = app(|a| (a.ov, a.ov_ctl.clone(), a.shown));
+                if !shown {
+                    let _ = ShowWindow(ov, SW_HIDE);
+                    if let Some(c) = ctl {
+                        let _ = c.SetIsVisible(false);
+                    }
                 }
                 LRESULT(0)
             }

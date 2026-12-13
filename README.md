@@ -20,27 +20,32 @@ Keep it **over your game**, where only you see it, put it **in OBS** for your vi
   The top line shows each channel's state, down to "channel not found".
 - **Over your game, for your eyes only.** A transparent window on top that OBS never captures. Locked, it lets clicks
   through to the game; unlocked, drag it, resize it by the edges and scroll back with the mouse wheel. A separate place
-  for every fullscreen game, a choice of monitor, and "With OBS" mode: the chat shows while OBS runs.
+  for every fullscreen game, a choice of monitor, and "Follow OBS" mode: the chat shows while OBS runs. It can also be
+  hidden from screen capture, so even a display capture or Discord screen share never shows it.
 - **In OBS, for your viewers.** The same chat as a Browser source, a dock with the whole history right in the OBS
   window, one click to put any message on stream as a large card, and an alerts source: subs, raids, bits and Super
-  Chats one at a time, with a sound.
+  Chats one at a time, with a sound. The OBS source can have its own number of messages, font size and fade time.
 - **Emotes and badges.** Twitch, 7TV, BTTV and FFZ, YouTube emoji; Twitch badges as pictures (or as words), people's 7TV
   paints and badges.
 - **Nothing important slips by.** Mentions and your own words, first-timers, moderators, subs, raids, bits, Super Chats,
   channel points — as a ring, a glow, a side bar or a tint. Replies show who and what they answer; regulars get their own
-  colour and mark.
+  colour, label and a note seen only in the dock. Pronouns by the name, Twitch Shared Chat marked with the other
+  channel's name, and the recent chat shown right after the start.
 - **Sounds.** One per kind of event — soft marimba, glass and bell voices with a touch of room, or your own file — with
-  volume and a pause between sounds. Only you hear them: they never get into the stream.
-- **Your look.** Cards or compact lines, any font installed in Windows, text size, transparency, colours, name palettes
+  volume and a pause between sounds. Only you hear them: they never get into the stream. One hotkey mutes them all.
+- **Text to speech.** Mentions, first-timers, events or everything, read aloud in a Windows voice, with the name or
+  without; links and emotes are skipped, long messages cut.
+- **Your look.** Ready-made looks in one click, cards or compact lines, any font installed in Windows, text size, transparency, colours, name palettes
   (ready-made, your own or generated with even brightness), how many messages and when they fade. The whole chat can
-  hide when it's quiet and come back with a new message.
-- **Filters.** Bots, commands, links, ignored people.
+  hide when it's quiet and come back with a new message; 12- or 24-hour time.
+- **Filters.** Bots, commands, links, ignored people, banned words (masked with dots or the whole message hidden),
+  repeated messages collapsed into "×2", and a show delay: what a moderator deletes in time never appears.
 - **For other apps.** Every message and event as JSON over WebSocket or SSE — for Streamer.bot, Stream Deck or your own
   scripts.
 - **Window themes.** The settings and the dock in Black hole, Same as Windows (light or dark, with the Windows accent),
   Black (OLED), Nebula, Neptune, Moon, Twitch, Discord or your own colours.
 - **9 languages** (English, Українська, Deutsch, Français, Español, Português, Polski, Italiano, Türkçe), settings in a
-  file, one small exe without an installer.
+  file (export and import for a backup or another PC), one small exe without an installer.
 
 ## Download
 
@@ -53,13 +58,18 @@ WebView2 Runtime (already part of Windows 11).
 Run `FoldbackChat.exe` — an icon appears in the tray. Click it to show / hide the chat, right-click for the menu.
 On the first start the settings open on the channels page. The tray tooltip shows whether each channel is connected.
 
-For the chat over the game, the game has to run in a borderless window, not in exclusive fullscreen.
+For the chat over the game, the game has to run in a borderless window, not in exclusive fullscreen; if it doesn't,
+the app says so in a tray notification.
 
 ## Hotkeys (change them in the settings)
 
 - **Alt+Shift+C** — show / hide the chat
 - **Alt+Shift+X** — lock / unlock
 - **Alt+Shift+S** — open / close the settings
+- **Alt+Shift+Z** — peek: the latest messages for 6 seconds, even faded or hidden
+
+Without a key by default, set them if you need them: sounds off / on, clear the chat, take the featured message off,
+stop reading aloud.
 
 ## In OBS
 

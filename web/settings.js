@@ -66,9 +66,12 @@
     highlights: '<path d="m12 3 1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 16v5M16.5 18.5h5"/>',
     people: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 7M18 14.2a6.5 6.5 0 0 1 3.5 5.8"/>',
     sounds: '<path d="M11 5 6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/>',
-    display: '<rect x="3" y="4" width="18" height="6" rx="1.5"/><rect x="3" y="14" width="18" height="6" rx="1.5"/>',
+    filters: '<path d="M3 5h18l-7 8.5V20l-4-2v-4.5z"/>',
+    tts: '<path d="M4 5h11a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H9l-4 4v-4H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"/><path d="M19.5 8a5 5 0 0 1 0 6M22 6a8.5 8.5 0 0 1 0 10"/>',
+    names: '<path d="M3 12V4h8l10 10-8 8z"/><circle cx="7.5" cy="8.5" r="1.3"/>',
+    emotes: '<circle cx="12" cy="12" r="9"/><path d="M8.5 14.5a4.5 4.5 0 0 0 7 0M9 9.5h.01M15 9.5h.01"/>',
     colors: '<path d="M12 3a9 9 0 1 0 0 18c1 0 1.8-.8 1.8-1.8 0-.5-.2-.9-.5-1.2-.3-.3-.5-.7-.5-1.2 0-1 .8-1.8 1.8-1.8H17a4 4 0 0 0 4-4c0-4.4-4-8-9-8z"/><circle cx="7.5" cy="11" r="1"/><circle cx="10.5" cy="7" r="1"/><circle cx="15" cy="7.5" r="1"/>',
-    fonts: '<path d="M4 7V4h16v3M9 20h6M12 4v16"/>',
+    text: '<path d="M4 7V4h16v3M9 20h6M12 4v16"/>',
     background: '<path d="m12 3 9 5-9 5-9-5z"/><path d="m3 13 9 5 9-5"/>',
     header: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18"/>',
     window: '<path d="M12 3v18M3 12h18M12 3l-2.5 2.5M12 3l2.5 2.5M12 21l-2.5-2.5M12 21l2.5-2.5M3 12l2.5-2.5M3 12l2.5 2.5M21 12l-2.5-2.5M21 12l-2.5 2.5"/>',
@@ -116,8 +119,6 @@
     row('Twitch', 'нік каналу; чат читається як гість, без пароля', [check('twitchOn'), text('twitch', t('нік')), twSt]),
     row('YouTube', '@нік каналу, посилання на трансляцію або ID відео; ефір шукається сам раз на хвилину', [check('ytOn'), text('youtube', '@channel'), ytSt]),
     ...(FC.KICK ? [row('Kick', 'нік каналу або посилання на нього; чат читається як гість, без входу', [check('kickOn'), text('kick', t('нік')), kkSt])] : []),
-    row('Емоути', FC.KICK ? 'емоути каналу й загальні з цих сервісів; для Kick — 7TV' : 'емоути каналу й загальні з цих сервісів', [labelled(check('e7tv'), '7TV'), labelled(check('eBttv'), 'BTTV'), labelled(check('eFfz'), 'FFZ')]),
-    row('Передавати YouTube у сцени OBS', 'сцени показуватимуть і YouTube-чат, поки програма відкрита', check('relay')),
   ]);
   setInterval(() => {
     for (const [p, k] of [[twSt, 'tw'], [ytSt, 'yt'], [kkSt, 'kk']]) {
@@ -128,26 +129,37 @@
   }, 1000);
 
   page('messages', 'Повідомлення', [
-    row('Скільки показувати', '', range('maxMsgs', 3, 40, 1)),
-    row('Зникати через', '0 — не зникають', range('fade', 0, 120, 5, (v) => (v ? sec(v) : t('ніколи')))),
-    row('Ховати чат, коли тихо', 'весь чат з’являється з новим повідомленням і ховається, якщо стільки секунд нових немає; 0 — видно завжди', range('idleHide', 0, 300, 5, (v) => (v ? sec(v) : t('ніколи')))),
+    row('Скільки показувати', 'історія — 200 останніх: у відкріпленому чаті її гортає коліщатко', range('maxMsgs', 3, 40, 1)),
+    row('Зникати через', 'кожне повідомлення зникає через стільки секунд', range('fade', 0, 120, 5, (v) => (v ? sec(v) : t('ніколи')))),
+    row('Ховати чат, коли тихо', 'весь чат з’являється з новим повідомленням і ховається, якщо стільки секунд нових немає', range('idleHide', 0, 300, 5, (v) => (v ? sec(v) : t('ніколи')))),
     row('Нові зверху', 'інакше нові з’являються знизу', check('newestTop')),
     row('Відповіді', 'над відповіддю — кому відповідають і на що', check('showReplies')),
-    row('Ховати ботів', 'список нижче', check('hideBots')),
-    when(row('Боти', 'через кому', area('bots')), () => s.hideBots, 'діє, коли ввімкнено «Ховати ботів»'),
+    row('Затримка показу', 'повідомлення з’являються через стільки секунд; видалене модератором за цей час не з’явиться зовсім', range('delay', 0, 10, 1, (v) => (v ? sec(v) : t('без затримки')))),
+    row('Недавні повідомлення при запуску', 'одразу показати чат, що був до запуску; для Twitch — через сторонній сервіс recent-messages.robotty.de (йому передається назва каналу)', check('history')),
+  ]);
+
+  const bannedOn = () => !!String(s.banned || '').trim();
+  page('filters', 'Фільтри', [
+    row('Ховати ботів', 'повідомлення ботів зі списку нижче', check('hideBots')),
+    when(row('Боти', 'ніки через кому', area('bots')), () => s.hideBots, 'діє, коли ввімкнено «Ховати ботів»'),
     row('Ховати команди', 'повідомлення, що починаються з «!»', check('hideCommands')),
-    row('Ховати посилання', '', check('hideLinks')),
+    row('Ховати посилання', 'повідомлення з адресами сайтів', check('hideLinks')),
     row('Ігнорувати людей', 'ніки через кому — їх не буде видно й чутно', area('ignore')),
+    row('Заборонені слова', 'через кому, цілі слова будь-яким регістром; * у кінці — будь-яке закінчення', area('banned')),
+    when(row('Що робити із забороненими', '', select('bannedMode', [['mask', 'Заміняти крапками'], ['hide', 'Ховати все повідомлення']])), bannedOn, 'список заборонених слів порожній'),
+    row('Згортати повтори', 'той самий текст протягом 30 с — «×2» біля першого повідомлення замість нового', check('repeats')),
+    row('Спільний чат Twitch', 'повідомлення з інших каналів, коли кілька стрімерів ведуть один чат (Shared Chat)', select('shared', [['mark', 'Показувати з назвою каналу'], ['plain', 'Показувати як звичайні'], ['hide', 'Ховати']])),
   ]);
 
   page('highlights', 'Підсвічування', [
     row('Згадки', 'слова через кому: твій нік, ім’я — повідомлення з ними світяться й мають свій звук; порожньо — нік каналу Twitch', area('mentions')),
-    row('Свої слова', 'через кому: будь-які слова, які не хочеш пропустити, — світяться й звучать, як згадки', area('hlWords')),
+    row('Свої слова', 'через кому: будь-які слова, які не хочеш пропустити, — світяться й звучать, як згадки, і діють разом із ніком каналу', area('hlWords')),
     row('Новачки', 'перше повідомлення людини на каналі', check('hlFirst')),
-    row('Модератори', '', check('hlMods')),
-    row('Події', 'підписки, рейди, біти, суперчати', check('hlEvents')),
-    row('Бали каналу', '«виділене повідомлення» — тло кольору ніку; нагорода з текстом — значок біля ніку', check('hlPoints')),
-    row('Як підсвічувати', 'рамка, смужка й тло — всередині рядка, не обрізаються краєм вікна', select('hlStyle', [['ring', 'Рамка'], ['glow', 'Світіння'], ['bar', 'Смужка зліва'], ['tint', 'Тло']])),
+    row('Модератори', 'повідомлення модераторів — кольором їхнього ніку', check('hlMods')),
+    row('Події', 'підписки, спонсорство, рейди, біти, суперчати', check('hlEvents')),
+    row('Бали каналу', '«виділене повідомлення» й оголошення — тло кольору ніку; нагорода з текстом — значок біля ніку', check('hlPoints')),
+    row('Як підсвічувати', '', select('hlStyle', [['ring', 'Рамка'], ['glow', 'Світіння'], ['bar', 'Смужка зліва'], ['tint', 'Тло']])),
+    row('Колір підсвічування', 'згадки, ніки в режимі «Один колір», позначка «наживо»', color('accent')),
   ]);
 
   const plist = el('<div class="plist"></div>');
@@ -155,64 +167,131 @@
   const drawPeople = () => {
     s.people = Array.isArray(s.people) ? s.people : [];
     const rows = s.people.map((p, i) => {
-      const r = el(`<div class="prow"><input type="text" placeholder="${esc(t('нік'))}" value="${esc(p.login)}"><input type="checkbox" title="${esc(t('свій колір'))}" ${p.color ? 'checked' : ''}><input type="color" value="${esc(p.color || '#3cc6dc')}"><input type="text" placeholder="${esc(t('позначка'))}" maxlength="16" value="${esc(p.mark)}"></div>`);
-      const [login, useColor, col, mark] = r.querySelectorAll('input');
+      const r = el(`<div class="prow"><input type="text" placeholder="${esc(t('нік'))}" value="${esc(p.login)}"><input type="checkbox" title="${esc(t('свій колір'))}" ${p.color ? 'checked' : ''}><input type="color" value="${esc(p.color || '#3cc6dc')}"><input type="text" placeholder="${esc(t('позначка'))}" maxlength="16" value="${esc(p.mark)}"><input type="text" class="note" placeholder="${esc(t('нотатка'))}" maxlength="80" value="${esc(p.note)}"></div>`);
+      const [login, useColor, col, mark, note] = r.querySelectorAll('input');
       login.onchange = () => { p.login = login.value.trim().replace(/^@/, ''); savePeople(); };
       useColor.onchange = () => { p.color = useColor.checked ? col.value : ''; savePeople(); };
       col.oninput = () => { useColor.checked = true; p.color = col.value; savePeople(); };
       mark.onchange = () => { p.mark = mark.value.trim(); savePeople(); };
+      note.onchange = () => { p.note = note.value.trim(); savePeople(); };
       r.appendChild(button('✕', () => { s.people.splice(i, 1); savePeople(); drawPeople(); }, 'danger'));
       return r;
     });
-    plist.replaceChildren(...rows, button('Додати', () => { s.people.push({ login: '', color: '', mark: '' }); savePeople(); drawPeople(); plist.querySelector('.prow:last-of-type input')?.focus(); }));
+    plist.replaceChildren(...rows, button('Додати', () => { s.people.push({ login: '', color: '', mark: '', note: '' }); savePeople(); drawPeople(); plist.querySelector('.prow:last-of-type input')?.focus(); }));
   };
   drawPeople();
   uses('people');
-  page('people', 'Глядачі', [
-    row('Свої кольори й позначки', 'нік — як у чаті Twitch або ім’я на YouTube; галочка — свій колір ніку; позначка — коротке слово біля ніку', plist),
+  page('people', 'Люди', [
+    row('Свої кольори, позначки й нотатки', 'нік — як у чаті Twitch або ім’я на YouTube; галочка — свій колір ніку; позначка — коротке слово біля ніку; нотатку видно лише в доці OBS', plist),
   ]);
 
   const sndRow = (ev, label, hint) => {
     const sel = el(`<select>${[['off', 'Без звуку'], ...Object.entries(FC.SOUNDS).map(([k, v]) => [k, v.name]), ['custom', 'Свій файл…']].map(([v, txt]) => `<option value="${v}" ${s.snd[ev] === v ? 'selected' : ''}>${esc(t(txt))}</option>`).join('')}</select>`);
     const file = el('<input type="file" accept="audio/*" style="display:none">');
-    const vol = el(`<input type="range" min="0" max="1" step="0.05" value="${s.vol[ev]}" style="width:140px">`);
-    const has = el(`<span class="val">${localStorage.getItem('fc.snd.' + ev) ? esc(t('файл є')) : ''}</span>`);
-    sel.onchange = () => { if (sel.value === 'custom') file.click(); s.snd[ev] = sel.value; FC.save(s); };
+    const vol = el(`<input type="range" min="0" max="1" step="0.05" value="${s.vol[ev]}" style="width:120px">`);
+    const vv = el(`<span class="val">${pct(s.vol[ev])}</span>`);
+    const other = button('Інший файл…', () => file.click());
+    const sync = () => { other.hidden = s.snd[ev] !== 'custom'; };
+    // "Own file" is chosen only once a file is in: cancelling the file dialog keeps the sound that was there.
+    sel.onchange = () => {
+      if (sel.value === 'custom' && !localStorage.getItem('fc.snd.' + ev)) { sel.value = s.snd[ev]; file.click(); return; }
+      s.snd[ev] = sel.value; FC.save(s); sync();
+    };
     file.onchange = () => {
       const f = file.files[0];
       if (!f) return;
       if (f.size > 1.5e6) { alert(t('Файл завеликий: до 1,5 МБ.')); return; }
       const r = new FileReader();
-      r.onload = () => { try { localStorage.setItem('fc.snd.' + ev, r.result); FC.store('snd.' + ev, r.result); has.textContent = t('файл є'); s.snd[ev] = 'custom'; FC.save(s); } catch { alert(t('Не вдалося зберегти файл.')); } };
+      r.onload = () => { try { localStorage.setItem('fc.snd.' + ev, r.result); FC.store('snd.' + ev, r.result); s.snd[ev] = 'custom'; sel.value = 'custom'; FC.save(s); sync(); } catch { alert(t('Не вдалося зберегти файл.')); } };
       r.readAsDataURL(f);
     };
-    vol.oninput = () => { s.vol[ev] = +vol.value; FC.save(s); };
-    return row(label, hint, [sel, vol, button('▶', () => { FC.s = s; FC.play(ev); }), has, file]);
+    vol.oninput = () => { s.vol[ev] = +vol.value; vv.textContent = pct(+vol.value); FC.save(s); };
+    sync();
+    return row(label, hint, [sel, vol, vv, button('▶', () => { FC.s = s; FC.play(ev, true); }), other, file]);
   };
   uses('snd', 'vol');
   page('sounds', 'Звуки', [
-    row('Загальна гучність', 'звуки чує лише той, хто сидить за ПК: у стрім вони не йдуть', range('volume', 0, 1, 0.05, pct)),
+    row('Без звуку', 'усі звуки й озвучення разом; є й гаряча клавіша', check('mute')),
+    row('Загальна гучність', 'звуки чує лише той, хто сидить за ПК; лише джерело сповіщень в OBS грає звук події', range('volume', 0, 1, 0.05, pct)),
     sndRow('msg', 'Нове повідомлення', ''),
     sndRow('first', 'Новачок у чаті', ''),
     sndRow('mention', 'Згадка', ''),
-    sndRow('event', 'Події', 'підписки, рейди, біти, суперчати'),
-    row('Пауза між звуками', 'для звичайних повідомлень', range('cooldown', 0, 20, 1, sec)),
-    row('Без звуку на свої повідомлення', '', check('quietOwn')),
+    sndRow('event', 'Події', 'підписки, спонсорство, рейди, біти, суперчати'),
+    when(row('Пауза між звуками', 'для звичайних повідомлень: частіше — тиша', range('cooldown', 0, 20, 1, sec)), () => s.snd.msg !== 'off', 'звук нових повідомлень вимкнено'),
+    row('Без звуку на свої повідомлення', 'свої — від твого каналу; на YouTube — від власника каналу', check('quietOwn')),
+  ]);
+
+  // Reading aloud: the Windows voices the page sees (they may come a moment after load).
+  const voiceSel = el('<select></select>');
+  const drawVoices = () => {
+    const vs = window.speechSynthesis ? speechSynthesis.getVoices() : [];
+    voiceSel.replaceChildren(el(`<option value="">${esc(t('Як у мови програми'))}</option>`), ...vs.map((v) => { const o = document.createElement('option'); o.value = v.name; o.textContent = `${v.name} · ${v.lang}`; o.selected = v.name === s.ttsVoice; return o; }));
+  };
+  drawVoices();
+  if (window.speechSynthesis) speechSynthesis.onvoiceschanged = drawVoices;
+  voiceSel.onchange = () => set('ttsVoice', voiceSel.value);
+  uses('ttsVoice');
+  const ttsOn = () => s.tts, ttsNote = 'озвучення вимкнено';
+  const sayTest = () => {
+    if (!window.speechSynthesis) return;
+    speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance((s.ttsName ? 'Lyalka: ' : '') + t('привіт! як полювання?'));
+    const v = speechSynthesis.getVoices().find((x) => x.name === s.ttsVoice);
+    if (v) u.voice = v; else u.lang = FC.lang();
+    u.rate = s.ttsRate; u.volume = Math.min(1, s.ttsVol * s.volume / 0.6);
+    speechSynthesis.speak(u);
+  };
+  page('tts', 'Озвучення', [
+    row('Читати повідомлення вголос', 'голосами Windows; чує лише той, хто сидить за ПК', check('tts')),
+    when(row('Що читати', 'усе підряд у жвавому чаті набридає — краще лише важливе', [labelled(check('ttsMentions'), t('Згадки')), labelled(check('ttsFirst'), t('Новачки')), labelled(check('ttsEvents'), t('Події')), labelled(check('ttsPeople'), t('Люди зі списку')), labelled(check('ttsAll'), t('Усі повідомлення'))]), ttsOn, ttsNote),
+    when(row('Читати нік', 'перед текстом — хто пише', check('ttsName')), ttsOn, ttsNote),
+    when(row('Голос', '', [voiceSel, button('Прослухати', sayTest)]), ttsOn, ttsNote),
+    when(row('Швидкість', '', range('ttsRate', 0.5, 2, 0.1, (v) => v.toFixed(1) + '×')), ttsOn, ttsNote),
+    when(row('Гучність', 'разом із загальною гучністю звуків', range('ttsVol', 0, 1, 0.05, pct)), ttsOn, ttsNote),
+    when(row('Найдовший текст', 'довше — обрізається; посилання й емоути не читаються', range('ttsMax', 40, 400, 10, (v) => t('{n} знаків', { n: v }))), ttsOn, ttsNote),
   ]);
 
   // ===== Look ===========================================================
   group('Вигляд');
 
-  page('display', 'Відображення', [
+  // Ready looks: the look keys go back to the defaults, then the preset's own values.
+  const LOOK = ['style', 'letter', 'font', 'emoteSize', 'showPlatform', 'showBadges', 'badgeStyle', 'showTime', 'fontName', 'fontText', 'nameUpper', 'nameWeight', 'textWeight', 'outline', 'accent', 'text', 'nameMode', 'cardColor', 'cardT', 'panelColor', 'panelT', 'cardRadius', 'gap', 'showHeader', 'hdrSize', 'hdrColor', 'hdrT'];
+  const PRESETS = {
+    def: ['Типовий', {}],
+    min: ['Мінімальний', { style: 'lines', cardT: 1, panelT: 1, outline: 0.8, showHeader: false, showPlatform: false, font: 16, gap: 2 }],
+    read: ['Читабельний над грою', { cardT: 0.08, cardColor: '#0c0c0c', outline: 0.9, font: 18, nameWeight: 600, textWeight: 500 }],
+    big: ['Великий текст', { font: 24, emoteSize: 1.8, hdrSize: 16, textWeight: 500 }],
+    twitch: ['Як у Twitch', { style: 'lines', nameMode: 'twitch', fontName: 'inter', fontText: 'inter', nameUpper: false, nameWeight: 700, showPlatform: false, cardT: 1, panelT: 0.15, panelColor: '#18181b', outline: 0.3 }],
+  };
+  const presetSel = el(`<select><option value="">${esc(t('Обрати…'))}</option>${Object.entries(PRESETS).map(([k, [n]]) => `<option value="${k}">${esc(t(n))}</option>`).join('')}</select>`);
+  presetSel.onchange = () => {
+    const p = PRESETS[presetSel.value];
+    presetSel.value = '';
+    if (!p || !confirm(t('Застосувати вигляд «{p}»? Зміняться сторінки «Вигляд»; канали, фільтри й звуки лишаться.', { p: t(p[0]) }))) return;
+    for (const k of LOOK) s[k] = structuredClone(FC.DEF[k]);
+    Object.assign(s, p[1]);
+    FC.save(s);
+    reload();
+  };
+  const sysFonts = el('<datalist id="sysfonts"></datalist>');
+  fetch('/fonts').then((r) => r.json()).then((l) => sysFonts.replaceChildren(...l.map((f) => { const o = document.createElement('option'); o.value = f; return o; }))).catch(() => {});
+  const ownFont = (k) => { const i = text(k, t('назва шрифту з Windows')); i.setAttribute('list', 'sysfonts'); return i; };
+  const weightNote = () => el(`<div class="note">${esc(t('Свій шрифт: товщина спрацює, лише якщо в шрифті є таке накреслення. Якщо немає — Windows візьме найближче, і дві товщини можуть виглядати однаково.'))}</div>`);
+  const timeOn = () => s.showTime, timeNote = 'час вимкнено';
+  page('text', 'Текст', [
+    sysFonts,
+    row('Готовий вигляд', 'змінює всі сторінки «Вигляд» разом', presetSel),
     row('Вигляд повідомлень', '', select('style', [['cards', 'Картки'], ['lines', 'Компактні рядки']])),
     when(row('Велика літера ніку', 'кольоровий блок зліва', check('letter')), () => s.style !== 'lines', 'лише для карток'),
     row('Розмір тексту', '', range('font', 12, 30, 1, px)),
-    row('Розмір емоутів', '', range('emoteSize', 1, 3, 0.1, (v) => v.toFixed(1) + '×')),
-    row('Значок платформи', 'Twitch / YouTube біля ніку', check('showPlatform')),
-    row('Значки ролей', 'стрімер, мод, VIP, спонсор, «вперше»', check('showBadges')),
-    when(row('Вигляд значків', 'картинками — як на Twitch (і значок спонсора YouTube); де картинок немає, лишаються слова', select('badgeStyle', [['img', 'Картинками'], ['text', 'Словами']])), () => s.showBadges, 'значки ролей вимкнено'),
-    when(row('Фарби й значки 7TV', 'кольорові ніки й значки, які люди обрали собі в 7TV', check('stv')), () => s.e7tv, 'діє, коли ввімкнено емоути 7TV'),
+    row('Шрифт повідомлень', '', select('fontText', fonts)),
+    showIf(row('Свій шрифт повідомлень', '', ownFont('fontTextOwn')), () => s.fontText === 'own'),
+    row('Товщина повідомлень', '', select('textWeight', weights)),
+    showIf(weightNote(), () => s.fontText === 'own'),
+    row('Колір тексту', 'текст повідомлень', color('text')),
+    row('Тінь під текстом', 'темна тінь навколо літер — текст читається на будь-якій грі, особливо без фону', range('outline', 0, 1, 0.05, pct)),
     row('Час повідомлення', '', check('showTime')),
+    when(row('Формат часу', '', [select('timeFmt', [['24', '24 години'], ['12', '12 годин (AM/PM)']]), labelled(check('timeSec'), t('із секундами'))]), timeOn, timeNote),
   ]);
 
   // Palette: one colour per viewer, picked by a hash of the name, so a person keeps theirs.
@@ -233,49 +312,45 @@
   presets.onchange = () => { const p = FC.PALETTES[presets.value]; if (p) { set('palette', p[1].slice()); drawPal(); } presets.value = ''; };
   uses('palette');
   const palOn = () => s.nameMode !== 'mono', palNote = 'не діє в режимі «Один колір»';
-  page('colors', 'Кольори', [
-    row('Кольори ніків', 'як у Twitch — колір, який людина обрала собі в Twitch; хто не обрав, і YouTube — з палітри', select('nameMode', [['brand', 'Палітра'], ['twitch', 'Як у Twitch'], ['mono', 'Один колір (акцент)']])),
+  page('names', 'Ніки', [
+    row('Кольори ніків', 'як у Twitch — колір, який людина обрала собі в Twitch; хто не обрав, і YouTube — з палітри', select('nameMode', [['brand', 'Палітра'], ['twitch', 'Як у Twitch'], ['mono', 'Один колір (підсвічування)']])),
     when(row('Палітра', 'кожна людина отримує один колір із палітри й зберігає його; клацни колір, щоб змінити', palBox), palOn, palNote),
     when(row('Готові палітри', '', presets), palOn, palNote),
-    when(row('Згенерувати палітру', 'кольори однакової яскравості, що пасують одне одному й читаються на темному', [...range('palGen', 2, 12, 1, (v) => t('{n} кол.', { n: v })), button('Згенерувати', () => { set('palette', FC.genPalette(s.palGen)); drawPal(); })]), palOn, palNote),
-    row('Колір акценту', 'згадки, «наживо», рамки', color('accent')),
-    row('Колір тексту', '', color('text')),
-  ]);
-
-  // Own font: any font installed in Windows (the list comes from the host; typing a name works too).
-  const sysFonts = el('<datalist id="sysfonts"></datalist>');
-  fetch('/fonts').then((r) => r.json()).then((l) => sysFonts.replaceChildren(...l.map((f) => { const o = document.createElement('option'); o.value = f; return o; }))).catch(() => {});
-  const ownFont = (k) => { const i = text(k, t('назва шрифту з Windows')); i.setAttribute('list', 'sysfonts'); return i; };
-  const weightNote = el(`<div class="note">${esc(t('Свій шрифт: товщина спрацює, лише якщо в шрифті є таке накреслення. Якщо немає — Windows візьме найближче, і дві товщини можуть виглядати однаково.'))}</div>`);
-  page('fonts', 'Шрифти', [
-    sysFonts,
+    when(row('Згенерувати палітру', 'кольори однакової яскравості, що пасують одне одному й читаються на темному', [...range('palGen', 2, 12, 1, (v) => t('{n} кольорів', { n: v })), button('Згенерувати', () => { set('palette', FC.genPalette(s.palGen)); drawPal(); })]), palOn, palNote),
+    when(row('Світліші кольори Twitch', 'темні кольори ніків світлішають, щоб читатися на темному', check('readable')), () => s.nameMode === 'twitch', 'лише для «Як у Twitch»'),
     row('Шрифт ніків', '', select('fontName', fonts)),
     showIf(row('Свій шрифт ніків', '', ownFont('fontNameOwn')), () => s.fontName === 'own'),
     row('Товщина ніків', '', select('nameWeight', weights)),
+    showIf(weightNote(), () => s.fontName === 'own'),
     row('Ніки великими літерами', '', check('nameUpper')),
-    row('Шрифт повідомлень', '', select('fontText', fonts)),
-    showIf(row('Свій шрифт повідомлень', '', ownFont('fontTextOwn')), () => s.fontText === 'own'),
-    row('Товщина повідомлень', '', select('textWeight', weights)),
-    showIf(weightNote, () => s.fontName === 'own' || s.fontText === 'own'),
-    row('Обведення тексту', 'тінь навколо літер — читається на будь-якій грі, особливо з прозорими рядками', range('outline', 0, 1, 0.05, pct)),
+    row('Займенники', 'she/her, he/him біля ніку — якщо людина вказала їх на pronouns.alejo.io; лише Twitch', check('pronouns')),
+  ]);
+
+  page('emotes', 'Емоути й значки', [
+    row('Емоути', 'емоути каналу й загальні з цих сервісів', [labelled(check('e7tv'), '7TV'), labelled(check('eBttv'), 'BTTV'), labelled(check('eFfz'), 'FFZ')]),
+    row('Розмір емоутів', 'відносно розміру тексту', range('emoteSize', 1, 3, 0.1, (v) => v.toFixed(1) + '×')),
+    row('Значок платформи', 'Twitch / YouTube біля ніку', check('showPlatform')),
+    row('Значки ролей', 'стрімер, мод, VIP, спонсор, «вперше»', check('showBadges')),
+    when(row('Стиль значків', 'картинками — як на Twitch (і значок спонсора YouTube); де картинок немає, лишаються слова', select('badgeStyle', [['img', 'Картинками'], ['text', 'Словами']])), () => s.showBadges, 'значки ролей вимкнено'),
+    when(row('Фарби й значки 7TV', 'кольорові ніки й значки, які люди обрали собі в 7TV; значки — коли ввімкнено значки ролей', check('stv')), () => s.e7tv, 'діє, коли ввімкнено емоути 7TV'),
   ]);
 
   page('background', 'Фон', [
-    row('Колір рядків', '', color('cardColor')),
-    row('Прозорість рядків', '100% — рядки повністю прозорі, видно лише текст', range('cardT', 0, 1, 0.02, pct)),
-    row('Колір підкладки вікна', 'фон усього вікна за рядками', color('panelColor')),
-    row('Прозорість підкладки', '100% — вікна не видно зовсім', range('panelT', 0, 1, 0.02, pct)),
-    row('Заокруглення рядків', '', range('cardRadius', 0, 18, 1, px)),
-    row('Відстань між рядками', '', range('gap', 0, 20, 1, px)),
+    row('Колір повідомлень', '', color('cardColor')),
+    row('Прозорість повідомлень', '100% — фону під повідомленнями немає, видно лише текст', range('cardT', 0, 1, 0.02, pct)),
+    row('Колір фону вікна', 'фон усього вікна за повідомленнями', color('panelColor')),
+    row('Прозорість фону вікна', '100% — вікна не видно зовсім', range('panelT', 0, 1, 0.02, pct)),
+    row('Заокруглення повідомлень', '', range('cardRadius', 0, 18, 1, px)),
+    row('Відстань між повідомленнями', '', range('gap', 0, 20, 1, px)),
   ]);
 
   const hdrOn = () => s.showHeader, hdrNote = 'верхній рядок вимкнено';
   page('header', 'Верхній рядок', [
-    row('Показувати верхній рядок', '', check('showHeader')),
-    when(row('Що показувати', '', [labelled(check('hdrTw'), t('Стан Twitch')), labelled(check('hdrYt'), t('Стан YouTube')), ...(FC.KICK ? [labelled(check('hdrKk'), t('Стан Kick'))] : []), labelled(check('hdrViewers'), t('Глядачі')), labelled(check('hdrUptime'), t('Скільки йде стрім')), labelled(check('hdrClock'), t('Годинник'))]), hdrOn, hdrNote),
+    row('Показувати верхній рядок', 'стан каналів, глядачі, час', check('showHeader')),
+    when(row('Що показувати', 'кількість глядачів і час стріму — лише для Twitch', [labelled(check('hdrTw'), t('Стан Twitch')), labelled(check('hdrYt'), t('Стан YouTube')), ...(FC.KICK ? [labelled(check('hdrKk'), t('Стан Kick'))] : []), labelled(check('hdrViewers'), t('Кількість глядачів')), labelled(check('hdrUptime'), t('Скільки йде стрім')), labelled(check('hdrClock'), t('Годинник'))]), hdrOn, hdrNote),
     when(row('Розмір тексту', '', range('hdrSize', 10, 22, 1, px)), hdrOn, hdrNote),
     when(row('Колір тексту', '', color('hdrColor')), hdrOn, hdrNote),
-    when(row('Прозорість підкладки', 'темна смуга під рядком; 100% — без неї', range('hdrT', 0, 1, 0.05, pct)), hdrOn, hdrNote),
+    when(row('Прозорість фону', 'темна смуга під рядком; 100% — без неї', range('hdrT', 0, 1, 0.05, pct)), hdrOn, hdrNote),
   ]);
 
   // ===== App ============================================================
@@ -285,23 +360,27 @@
   const showBtn = button('', () => FC.host('show').then(refresh));
   const perGame = el('<input type="checkbox">');
   perGame.onchange = () => FC.host('pergame', perGame.checked ? 1 : 0).then(refresh);
+  const noCap = el('<input type="checkbox">');
+  noCap.onchange = () => FC.host('nocap', noCap.checked ? 1 : 0).then(refresh);
   const games = el('<div class="ctl"></div>');
   let gamesKey = '', monKey = '';
   const monSel = el('<select></select>');
   monSel.onchange = () => FC.host('monitor', monSel.value).then(refresh);
   const monRow = row('Монітор', 'чат переїде на обраний монітор, на те саме місце', monSel);
+  const gamesRow = row('Запам’ятані ігри', '', games);
   page('window', 'Вікно', [
+    el(`<div class="note">${esc(t('Гра має бути у вікні без рамок (borderless): у повноекранному режимі вона перекриває будь-які вікна, і чат не видно.'))}</div>`),
     row('Закріпити чат', 'закріплений чат пропускає клацання в гру; щоб посунути, змінити розмір чи прогорнути історію коліщатком — відкріпи', lockBtn),
-    row('Показ чату', '', showBtn),
-    row('Окреме місце для кожної гри', 'у грі на весь екран відкріпи й посунь чат — наступного разу в цій грі він стане туди сам; поза іграми — звичайне місце', perGame),
-    row('Запам’ятані ігри', '', games),
+    row('Показати чат', '', showBtn),
+    row('Ховати від захоплення екрана', 'OBS, Discord і програми запису не бачать вікно чату — навіть із захопленням усього екрана', noCap),
+    row('Своє місце для кожної гри', 'у грі на весь екран відкріпи й посунь чат — наступного разу в цій грі він стане туди сам; поза іграми — звичайне місце', perGame),
+    gamesRow,
     monRow,
     row('Повернути вікно чату на місце', 'якщо воно загубилося за екраном', button('Повернути', () => FC.host('resetpos'))),
-    row('Гра має бути у вікні без рамок', 'у повноекранному режимі гра перекриває будь-які вікна', el('<span class="lab">borderless</span>')),
   ]);
 
-  // The chat for OBS: browser sources (/obs, /obs?featured — they read the settings file and follow its changes),
-  // the dock (/dock) and the local API for other apps.
+  // The chat for OBS: browser sources (/obs, /obs?featured, /obs?alerts — they read the settings file and follow its
+  // changes), the dock (/dock) and the local API for other apps.
   const base = `127.0.0.1:${location.port || 8792}`;
   const address = (url) => {
     const box = el(`<input type="text" class="url" readonly value="${esc(url)}">`);
@@ -314,21 +393,48 @@
     });
     return [box, copy, copied];
   };
+  // Values of the OBS source alone (obsOwn): kept in s.obs, the overlay's value until changed.
+  const obsVal = (k) => (k in s.obs ? s.obs[k] : s[k]);
+  const obsSet = (k, v) => { s.obs = { ...s.obs, [k]: v }; set('obs', s.obs); };
+  const orange = (k, min, max, step, fmt = (v) => v) => {
+    const i = el(`<input type="range" min="${min}" max="${max}" step="${step}" value="${obsVal(k)}">`), v = el(`<span class="val">${fmt(obsVal(k))}</span>`);
+    i.oninput = () => { obsSet(k, +i.value); v.textContent = fmt(+i.value); };
+    return [i, v];
+  };
+  const ocheck = (k) => { const i = el('<input type="checkbox">'); i.checked = !!obsVal(k); i.onchange = () => obsSet(k, i.checked); return i; };
+  uses('obs');
+  const obsOwnOn = () => s.obsOwn;
+  const obsOnly = el('<input type="checkbox">');
+  obsOnly.onchange = () => FC.host('obsonly', obsOnly.checked ? 1 : 0).then(refresh);
   page('obs', 'OBS', [
     row('Чат як джерело OBS', 'в OBS: Джерела → + → Браузер, встав цю адресу; ширина й висота — на свій смак, наприклад 420 × 620', address(`http://${base}/obs`)),
-    el(`<div class="note">${esc(t('Джерело показує той самий чат: канали, вигляд і зміни налаштувань підхоплює одразу. Звуків і підказок у ньому немає, а програма має бути відкрита. Чат поверх гри працює як і раніше: можна лишити обидва або сховати вікно.'))}</div>`),
+    el(`<div class="note">${esc(t('Джерело показує той самий чат: канали й зміни налаштувань підхоплює одразу. Звуків і підказок у ньому немає, а програма має бути відкрита. Чат поверх гри працює як і раніше: можна лишити обидва або сховати вікно.'))}</div>`),
+    row('Свої значення для джерела', 'інакше джерело бере ті самі, що й чат поверх гри', check('obsOwn')),
+    showIf(row('Верхній рядок', '', ocheck('showHeader')), obsOwnOn),
+    showIf(row('Скільки показувати', '', orange('maxMsgs', 3, 40, 1)), obsOwnOn),
+    showIf(row('Зникати через', '', orange('fade', 0, 120, 5, (v) => (v ? sec(v) : t('ніколи')))), obsOwnOn),
+    showIf(row('Ховати чат, коли тихо', '', orange('idleHide', 0, 300, 5, (v) => (v ? sec(v) : t('ніколи')))), obsOwnOn),
+    showIf(row('Затримка показу', '', orange('delay', 0, 10, 1, (v) => (v ? sec(v) : t('без затримки')))), obsOwnOn),
+    showIf(row('Розмір тексту', '', orange('font', 12, 30, 1, px)), obsOwnOn),
+    showIf(row('Прозорість повідомлень', '', orange('cardT', 0, 1, 0.02, pct)), obsOwnOn),
+    showIf(row('Прозорість фону вікна', '', orange('panelT', 0, 1, 0.02, pct)), obsOwnOn),
+    showIf(row('Нові зверху', '', ocheck('newestTop')), obsOwnOn),
+    showIf(row('Час повідомлення', '', ocheck('showTime')), obsOwnOn),
+    row('Разом з OBS', 'чат поверх гри з’являється, коли відкривається OBS, і ховається, коли OBS закрито; вмикає й запуск з Windows', obsOnly),
     row('Док для OBS', 'в OBS: Docks → Custom Browser Docks, встав цю адресу; там уся історія чату, а клац по повідомленню виводить його на стрім', address(`http://${base}/dock`)),
     row('Обране повідомлення', 'окреме джерело «Браузер» для повідомлення, обраного в доці: картка як у чаті, лише більша; наприклад 800 × 300', address(`http://${base}/obs?featured`)),
-    row('Скільки показувати обране', '0 — доки не прибереш у доці', range('featSec', 0, 60, 1, (v) => (v ? sec(v) : t('доки не прибереш')))),
+    row('Скільки показувати обране', '', range('featSec', 0, 60, 1, (v) => (v ? sec(v) : t('доки не прибереш')))),
     row('Розмір обраного', 'відносно розміру тексту чату', range('featScale', 1, 2.5, 0.1, (v) => v.toFixed(1) + '×')),
-    row('Сповіщення', 'ще одне джерело «Браузер»: підписки, рейди, біти, суперчати по одному, зі звуком події; наприклад 800 × 300', address(`http://${base}/obs?alerts`)),
-    row('Вигляд сповіщень', '', select('alertStyle', [['card', 'Картка по центру'], ['bar', 'Смуга згори']])),
+    row('Сповіщення', 'ще одне джерело «Браузер»: підписки, спонсорство, рейди, біти, суперчати по одному, зі звуком події; наприклад 800 × 300', address(`http://${base}/obs?alerts`)),
+    row('Стиль сповіщень', '', select('alertStyle', [['card', 'Картка по центру'], ['bar', 'Смуга згори']])),
     row('Скільки показувати сповіщення', '', range('alertSec', 3, 20, 1, sec)),
-    row('API для інших програм', 'усі повідомлення й події як JSON: WebSocket або SSE (Streamer.bot, Stream Deck, свої скрипти)', [...address(`ws://${base}/api/ws`), button('Опис', () => FC.host('open', 'api'))]),
+    row('Розмір сповіщень', 'відносно розміру тексту чату', range('alertScale', 1, 2.5, 0.1, (v) => v.toFixed(1) + '×')),
+    row('Передавати YouTube у сцени', 'для своїх сцен OBS, що слухають адресу /events: вони отримуватимуть і YouTube-чат', check('relay')),
+    row('API для інших програм', 'усі повідомлення й події як JSON: WebSocket або SSE /api/events (Streamer.bot, Stream Deck, свої скрипти)', [...address(`ws://${base}/api/ws`), button('Опис', () => FC.host('open', 'api'))]),
   ]);
 
   const hkBtns = [];
-  const hkRow = (i, label) => {
+  const hkRow = (i, label, hint = '') => {
     const b = el('<button class="hk"></button>');
     b.onclick = () => {
       b.classList.add('rec'); b.textContent = t('натисни поєднання…');
@@ -346,25 +452,51 @@
     };
     const busy = el('<span class="warn"></span>');
     hkBtns[i] = [b, busy];
-    return row(label, '', [b, button('✕', () => FC.host('hk', '-', '&id=' + i).then(refresh), 'clear'), busy]);
+    return row(label, hint, [b, button('✕', () => FC.host('hk', '-', '&id=' + i).then(refresh), 'clear'), busy]);
   };
   page('keys', 'Клавіші', [
     hkRow(0, 'Показати / сховати чат'),
     hkRow(1, 'Закріпити / відкріпити'),
     hkRow(2, 'Відкрити налаштування'),
-    el(`<div class="note">${esc(t('Поєднання, яке вже має інша дія, міняється з нею місцями. ✕ — без клавіші.'))}</div>`),
+    hkRow(3, 'Підглянути чат', 'останні повідомлення на 6 с — навіть зниклі чи сховані, коли тихо'),
+    hkRow(4, 'Вимкнути / увімкнути звуки', 'усі звуки й озвучення'),
+    hkRow(5, 'Очистити чат', 'лише на екрані; док і API лишаються'),
+    hkRow(6, 'Прибрати обране', 'знімає обране повідомлення з джерела OBS'),
+    hkRow(7, 'Перервати озвучення', 'замовкнути й забути чергу'),
+    el(`<div class="note">${esc(t('Якщо поєднання вже має інша дія, вони міняються місцями. ✕ — без клавіші.'))}</div>`),
   ], () => FC.host('hkreset'));
 
   const langSel = el(`<select>${FC.LANGS.map(([v, n]) => `<option value="${v}" ${s.lang === v ? 'selected' : ''}>${esc(v === 'auto' ? t(n) : n)}</option>`).join('')}</select>`);
   langSel.onchange = () => { set('lang', langSel.value); FC.s = s; FC.host('lang', FC.lang()).then(reload); };
   const autostart = el('<input type="checkbox">');
   autostart.onchange = () => FC.host('autostart', autostart.checked ? 1 : 0).then(refresh);
-  const obsOnly = el('<input type="checkbox">');
-  obsOnly.onchange = () => FC.host('obsonly', obsOnly.checked ? 1 : 0).then(refresh);
+  // Settings to a file and back: only keys the app knows are taken from a file.
+  const importFile = el('<input type="file" accept=".json,application/json" style="display:none">');
+  importFile.onchange = () => {
+    const f = importFile.files[0];
+    if (!f) return;
+    f.text().then((txt) => {
+      let d;
+      try { d = JSON.parse(txt); } catch { d = null; }
+      if (!d || typeof d !== 'object' || Array.isArray(d)) { alert(t('Це не файл налаштувань Foldback Chat.')); return; }
+      const picked = Object.fromEntries(Object.entries(d).filter(([k]) => k in FC.DEF));
+      if (!Object.keys(picked).length) { alert(t('Це не файл налаштувань Foldback Chat.')); return; }
+      if (!confirm(t('Замінити налаштування тими, що у файлі?'))) return;
+      FC.save({ ...s, ...picked });
+      reload();
+    });
+  };
+  const exportSettings = () => {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(s, null, 2)], { type: 'application/json' }));
+    a.download = 'foldback-chat-settings.json';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  };
   const exit = el('<div class="actions"></div>');
   exit.append(
     button('Скинути все', () => {
-      if (!confirm(t('Скинути всі налаштування до типових? Канали, кольори, звуки й клавіші стануть як після встановлення.'))) return;
+      if (!confirm(t('Скинути всі налаштування до типових? Канали, кольори, звуки й клавіші стануть як після встановлення; місце вікна й ігри лишаться.'))) return;
       FC.save({});
       FC.host('hkreset').then(reload);
     }),
@@ -383,12 +515,12 @@
   }));
   uses('uiTheme', 'uiBg', 'uiAccent');
   page('general', 'Загальне', [
-    row('Тема вікна', 'вікно налаштувань і док OBS; сам чат має свої кольори — у «Кольори» й «Фон»', themeBox),
-    showIf(row('Тло вікна', '', color('uiBg')), () => s.uiTheme === 'custom'),
-    showIf(row('Акцент', 'перемикачі, повзунки, обране', color('uiAccent')), () => s.uiTheme === 'custom'),
+    row('Тема вікна', 'вікно налаштувань, меню в треї й док OBS; сам чат має свої кольори — на сторінках «Вигляд»', themeBox),
+    showIf(row('Фон теми', '', color('uiBg')), () => s.uiTheme === 'custom'),
+    showIf(row('Акцент теми', 'перемикачі, повзунки, обране', color('uiAccent')), () => s.uiTheme === 'custom'),
     row('Мова', '', langSel),
     row('Запускати з Windows', '', autostart),
-    row('Разом з OBS', 'чат з’являється, коли відкривається OBS, і ховається, коли OBS закрито; вмикає й запуск з Windows', obsOnly),
+    row('Налаштування у файлі', 'зберегти всі налаштування у файл або взяти з файлу — для резервної копії чи іншого ПК; свої звуки не входять', [button('Зберегти у файл', exportSettings), button('Взяти з файлу…', () => importFile.click()), importFile]),
     exit,
   ]);
 
@@ -417,10 +549,11 @@
     fetch('/push?e=test', { method: 'POST', body: v }).catch(() => {});
   };
   page('test', 'Перевірка', [
-    row('Тестові повідомлення', 'з’являться в чаті поверх гри й у джерелі OBS; ніки мають і кольори Twitch — видно різницю між режимами кольорів', [
+    row('Тестові повідомлення', 'з’являться в чаті поверх гри, у джерелі OBS і доці, події — і в сповіщеннях; ніки мають кольори Twitch — видно різницю між режимами кольорів', [
       button('Повідомлення', () => test({ name: 'Lyalka', color: '#FF69B4', text: t('привіт! як полювання?') })),
       button('Новачок', () => test({ name: 'Novachok', color: '#1E90FF', text: t('я тут уперше'), first: true })),
       button('Згадка', () => test({ name: 'Kozak_77', color: '#9ACD32', text: t('{name}, глянь чат', { name: (s.mentions.split(',')[0] || s.twitch || 'Foldback').trim() }) })),
+      button('Модератор', () => test({ name: 'Varta', color: '#00C8AF', text: t('без спаму, будь ласка'), badges: { mod: true } })),
       button('YouTube', () => test({ platform: 'yt', name: 'dzyga', text: t('дивлюсь з ютуба') })),
       button('Підписка', () => test({ kind: 'sub', name: 'huntress_ua', color: '#DAA520', text: t('тримай!'), amount: t('підписка · {n} міс.', { n: 7 }) })),
       button('Суперчат', () => test({ platform: 'yt', kind: 'superchat', name: 'Vovk', text: t('на патрони'), amount: '100 ₴' })),
@@ -445,6 +578,8 @@
     autostart.checked = !!st.autostart;
     obsOnly.checked = !!st.obsonly;
     version.textContent = st.version ? t('версія {v}', { v: st.version }) : '';
+    noCap.checked = !!st.nocap;
+    gamesRow.hidden = !st.pergame;
     (st.hk || []).forEach((v, i) => {
       if (!hkBtns[i] || hkBtns[i][0].classList.contains('rec')) return;
       hkBtns[i][0].textContent = !v || v === '-' ? t('немає') : v;
