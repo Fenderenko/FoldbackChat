@@ -52,7 +52,7 @@
     i.oninput = () => { set(k, +i.value); v.textContent = fmt(+i.value); };
     return [i, v];
   };
-  const button = (txt, f, cls = '') => { const b = el(`<button class="${cls}">${esc(t(txt))}</button>`); b.onclick = f; return b; };
+  const button = (txt, f, cls = '', ic = '') => { const b = el(`<button class="${cls}">${ic ? ic + ' ' : ''}${esc(t(txt))}</button>`); b.onclick = f; return b; };
   const pct = (v) => Math.round(v * 100) + '%';
   const px = (v) => v + ' px';
   const sec = (v) => t('{n} с', { n: v });
@@ -114,14 +114,16 @@
   // ===== Chat ===========================================================
   group('Чат');
 
-  const twSt = el('<span class="pill"><i></i><span></span></span>'), ytSt = el('<span class="pill"><i></i><span></span></span>'), kkSt = el('<span class="pill"><i></i><span></span></span>');
+  const twSt = el('<span class="pill"><i></i><span></span></span>'), ytSt = el('<span class="pill"><i></i><span></span></span>'), kkSt = el('<span class="pill"><i></i><span></span></span>'), donSt = el('<span class="pill"><i></i><span></span></span>'), fbSt = el('<span class="pill"><i></i><span></span></span>');
   page('channels', 'Канали', [
     row('Twitch', 'нік каналу; чат читається як гість, без пароля', [check('twitchOn'), text('twitch', t('нік')), twSt]),
     row('YouTube', '@нік каналу, посилання на трансляцію або ID відео; ефір шукається сам раз на хвилину', [check('ytOn'), text('youtube', '@channel'), ytSt]),
     ...(FC.KICK ? [row('Kick', 'нік каналу або посилання на нього; чат читається як гість, без входу', [check('kickOn'), text('kick', t('нік')), kkSt])] : []),
+    row('Donatello', 'посилання на віджет Donatello — донати з’являються в чаті та в сповіщеннях', [text('donUrl', 'https://donatello.to/widget/…/token/…'), donSt]),
+    row('Twitch Alert Box', 'посилання на віджет Alert Box із dashboard.twitch.tv — фолови з’являються в сповіщеннях', [text('alertBoxUrl', 'https://dashboard.twitch.tv/widgets/alertbox#…'), fbSt]),
   ]);
   setInterval(() => {
-    for (const [p, k] of [[twSt, 'tw'], [ytSt, 'yt'], [kkSt, 'kk']]) {
+    for (const [p, k] of [[twSt, 'tw'], [ytSt, 'yt'], [kkSt, 'kk'], [donSt, 'don'], [fbSt, 'fb']]) {
       const v = (localStorage.getItem('fc.status.' + k) || 'off').split('|');
       p.className = 'pill ' + v[0];
       p.lastChild.textContent = FC.statusText(v[0], v[1]);
@@ -549,17 +551,26 @@
     fetch('/push?e=test', { method: 'POST', body: v }).catch(() => {});
   };
   page('test', 'Перевірка', [
-    row('Тестові повідомлення', 'з’являться в чаті поверх гри, у джерелі OBS і доці, події — і в сповіщеннях; ніки мають кольори Twitch — видно різницю між режимами кольорів', [
-      button('Повідомлення', () => test({ name: 'Lyalka', color: '#FF69B4', text: t('привіт! як полювання?') })),
-      button('Новачок', () => test({ name: 'Novachok', color: '#1E90FF', text: t('я тут уперше'), first: true })),
-      button('Згадка', () => test({ name: 'Kozak_77', color: '#9ACD32', text: t('{name}, глянь чат', { name: (s.mentions.split(',')[0] || s.twitch || 'Foldback').trim() }) })),
-      button('Модератор', () => test({ name: 'Varta', color: '#00C8AF', text: t('без спаму, будь ласка'), badges: { mod: true } })),
-      button('YouTube', () => test({ platform: 'yt', name: 'dzyga', text: t('дивлюсь з ютуба') })),
-      button('Підписка', () => test({ kind: 'sub', name: 'huntress_ua', color: '#DAA520', text: t('тримай!'), amount: t('підписка · {n} міс.', { n: 7 }) })),
-      button('Суперчат', () => test({ platform: 'yt', kind: 'superchat', name: 'Vovk', text: t('на патрони'), amount: '100 ₴' })),
-      button('Відповідь', () => test({ name: 'Orest', color: '#FF4500', text: t('згоден, гарний був постріл'), reply: { name: 'Lyalka', text: t('привіт! як полювання?') } })),
-      button('Бали каналу', () => test({ name: 'Myroslava', color: '#8A2BE2', text: t('виділене за бали'), highlighted: true })),
-      button('Нагорода', () => test({ name: 'Kozak_77', color: '#9ACD32', text: t('зіграй на снайперці'), reward: true })),
+    row('Повідомлення чату', 'з’являться в чаті поверх гри, у джерелі OBS і доці, події — і в сповіщеннях; ніки мають кольори Twitch — видно різницю між режимами кольорів', [
+      button('Повідомлення', () => test({ name: 'Lyalka', color: '#FF69B4', text: t('привіт! як полювання?') }), '', '✉\uFE0E'),
+      button('Новачок', () => test({ name: 'Novachok', color: '#1E90FF', text: t('я тут уперше'), first: true }), '', '✧'),
+      button('Згадка', () => test({ name: 'Kozak_77', color: '#9ACD32', text: t('{name}, глянь чат', { name: (s.mentions.split(',')[0] || s.twitch || 'Foldback').trim() }) }), '', '@'),
+      button('Модератор', () => test({ name: 'Varta', color: '#00C8AF', text: t('без спаму, будь ласка'), badges: { mod: true } }), '', '⚡\uFE0E'),
+      button('Відповідь', () => test({ name: 'Orest', color: '#FF4500', text: t('згоден, гарний був постріл'), reply: { name: 'Lyalka', text: t('привіт! як полювання?') } }), '', '↩\uFE0E'),
+    ]),
+    row('Події каналу', '', [
+      button('Відстежування', () => test({ kind: 'follow', name: 'rybolov', color: '#69db7c', text: '', amount: t('нове відстежування') }), '', '♥\uFE0E'),
+      button('Рейд', () => test({ kind: 'raid', name: 'karpat_raid', text: '', amount: t('рейд · {n} глядачів', { n: 27 }) }), '', '➤'),
+    ]),
+    row('Гроші', '', [
+      button('Підписка', () => test({ kind: 'sub', name: 'huntress_ua', color: '#DAA520', text: t('тримай!'), amount: t('підписка · {n} міс.', { n: 7 }) }), '', '★'),
+      button('Донат', () => test({ platform: 'don', kind: 'donation', name: 'taras_s', text: t('тримай!'), amount: '500 ₴' }), '', '₴'),
+      button('Бали каналу', () => test({ name: 'Myroslava', color: '#8A2BE2', text: t('виділене за бали'), highlighted: true }), '', '●'),
+      button('Нагорода', () => test({ name: 'Kozak_77', color: '#9ACD32', text: t('зіграй на снайперці'), reward: true }), '', '⚑'),
+    ]),
+    row('YouTube', '', [
+      button('YouTube', () => test({ platform: 'yt', name: 'dzyga', text: t('дивлюсь з ютуба') }), '', '▶\uFE0E'),
+      button('Суперчат', () => test({ platform: 'yt', kind: 'superchat', name: 'Vovk', text: t('на патрони'), amount: '100 ₴' }), '', '◆'),
     ]),
   ]);
 

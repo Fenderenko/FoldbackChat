@@ -1,8 +1,8 @@
 //! Local HTTP server on 127.0.0.1 (plain std, one thread per connection) and a small WinHTTP client.
 //! Routes: the pages (embedded in release, read from web/ in debug; /obs — the chat as an OBS browser source),
 //! /dock — the chat as an OBS dock), /events (SSE fan-out of /push, used by the OBS scenes and the /obs page),
-//! /api/* (the local API, api.rs), /store (settings and sound files), /proxy (YouTube requests with a consent
-//! cookie), /cmd and /state (host).
+//! /api/* (the local API, api.rs), /store (settings and sound files), /proxy (requests the pages can't make
+//! themselves: YouTube with a consent cookie, Kick, Donatello), /cmd and /state (host).
 
 use std::{
     ffi::c_void,
@@ -300,9 +300,16 @@ fn decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// YouTube (the page reads live chat through here: no CORS, consent cookie set) and the Kick channel lookup.
+/// YouTube (the page reads live chat through here: no CORS, consent cookie set), the Kick channel lookup and the Donatello widget feed.
 fn proxy(method: &str, url: &str, body: &[u8]) -> Result<(u16, Vec<u8>), String> {
     // Kick: only the channel lookup (chatroom id), for when the page can't reach it itself.
+    // Donatello: the widget's own feed with the donations, polled by the page for the alerts.
+    if let Some(rest) = url.strip_prefix("https://donatello.to/") {
+        if rest.bytes().any(|b| b <= b' ' || b == 0x7f) {
+            return Err("bad path".into());
+        }
+        return request("GET", "donatello.to", &format!("/{rest}"), "Accept: application/json\r\n", b"");
+    }
     if let Some(slug) = url.strip_prefix("https://kick.com/api/v2/channels/") {
         if slug.is_empty() || !slug.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-') {
             return Err("bad channel".into());

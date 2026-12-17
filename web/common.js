@@ -7,6 +7,8 @@
 
   FC.DEF = {
     twitch: '', twitchOn: true, youtube: '', ytOn: true, kick: '', kickOn: true, lang: 'auto',
+    // Зовнішні події: посилання на віджет Donatello (донати) і на віджет Alert Box з dashboard.twitch.tv (фолови); порожньо — вимкнено
+    donUrl: '', alertBoxUrl: '',
     // Look
     // badgeStyle: 'img' — the platforms' own badge pictures (Twitch), 'text' — short words; stv: 7TV paints and badges
     style: 'cards', font: 17, emoteSize: 1.6, letter: true, showPlatform: true, showTime: false, showBadges: true, badgeStyle: 'img', stv: true,
@@ -310,6 +312,9 @@
   const subs = [];
   FC.onMessage = (f) => subs.push(f);
   FC.onClear = null;
+  // Події, які щойно доставив чат: фід активності не має показувати їх вдруге.
+  const recentEv = [];
+  const fromIRC = (kind, login) => recentEv.some((e) => e.k === kind + ':' + String(login || '').toLowerCase() && Date.now() - e.at < 30e3);
   FC.emit = (m) => {
     const s = FC.s;
     // By login or by the shown name: on YouTube the login is a channel id that nobody types into a list.
@@ -335,6 +340,7 @@
     const low = (m.text || '').toLowerCase();
     m.mention = m.kind === 'chat' && [...(list(s.mentions).length ? list(s.mentions) : list(s.twitch)), ...list(s.hlWords)].some((w) => w && low.includes(w));
     m.own = !!m.own;
+    if (m.kind && m.kind !== 'chat') { recentEv.push({ k: m.kind + ':' + m.login, at: Date.now() }); if (recentEv.length > 100) recentEv.shift(); }
     subs.forEach((f) => f(m));
   };
 
@@ -378,7 +384,7 @@
 
   // ---------- local API (docs/API.md) ----------
   // A message as the API gives it out, and back: the dock and the featured source draw what the API sends.
-  const PF = { tw: 'twitch', yt: 'youtube', kk: 'kick' };
+  const PF = { tw: 'twitch', yt: 'youtube', kk: 'kick', don: 'donatello' };
   FC.apiMsg = (m) => ({
     type: 'message', id: m.id || '', platform: PF[m.platform] || m.platform || '', kind: m.kind || 'chat',
     user: { login: m.login || '', name: m.name || '', color: m.color || '', id: m.uid || '', badges: m.badges || {}, badgeTags: m.badgeTags || '', badgeImgs: m.badgeImgs || [] },
@@ -387,7 +393,7 @@
     highlighted: !!m.highlighted, reward: !!m.reward, time: m.at || Date.now(),
   });
   FC.fromApi = (a) => ({
-    platform: { youtube: 'yt', kick: 'kk' }[a.platform] || 'tw', kind: a.kind || 'chat', id: a.id || '', login: a.user?.login || '', name: a.user?.name || '',
+    platform: { youtube: 'yt', kick: 'kk', donatello: 'don' }[a.platform] || 'tw', kind: a.kind || 'chat', id: a.id || '', login: a.user?.login || '', name: a.user?.name || '',
     color: a.user?.color || '', uid: a.user?.id || '', badges: a.user?.badges || {}, badgeTags: a.user?.badgeTags || '', badgeImgs: a.user?.badgeImgs || [], text: a.text || '',
     parts: (a.parts || [{ text: a.text || '' }]).map((p) => (p.emote ? { img: p.emote, alt: p.alt || '' } : { t: p.text || '' })),
     amount: a.amount || '', first: !!a.first, mention: !!a.mention, own: !!a.own, reply: a.reply || null,
@@ -575,6 +581,144 @@
     const watch = setInterval(() => { if (ws && ws.readyState === 1 && Date.now() - alive > 6 * 60e3) ws.close(); }, 30e3);
     connect();
     tw = { close: () => { dead = true; clearTimeout(timer); clearTimeout(joined); clearInterval(watch); try { ws.close(); } catch { /* closed */ } setStatus('tw', 'off'); } };
+  };
+
+  // ---------- Twitch activity feed (PubSub): фолови та інші події, яких нема в IRC-чаті ----------
+  // У посиланні віджета Alert Box з dashboard.twitch.tv зашифрований JWT із user_id і id набору сповіщень; можна вставити й саме числове user_id.
+  const feedIds = (v) => {
+    v = String(v || '').trim();
+    if (/^\d{4,}$/.test(v)) return { user: v, set: '' };
+    const jwt = v.match(/alertbox#([\w.-]+\.[\w.-]+\.[\w.-]+)/);
+    if (!jwt) return { user: '', set: '' };
+    try {
+      let p = jwt[1].split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+      p += '='.repeat((4 - (p.length % 4)) % 4);
+      const j = JSON.parse(atob(p));
+      return { user: String(j.user_id || ''), set: String(j.alert_set_id || '') };
+    } catch { return { user: '', set: '' }; }
+  };
+  let fp = null;
+  const feedSeen = new Set();
+  FC.follows = (url) => {
+    if (fp) { fp.close(); fp = null; }
+    setStatus('fb', 'off');
+    url = String(url || '').trim();
+    if (!url) return;
+    const ids = feedIds(url);
+    if (!ids.user) { setStatus('fb', 'error'); return; }
+    // Hermes — новий сервіс Twitch замість старого pubsub-edge (який тепер закриває з 4112).
+    // clientId зламано з реального віджета Alert Box через headless Edge + CDP.
+    const HERMES = 'wss://hermes.twitch.tv/v1?clientId=kimne78kx3ncx6brgo4mv6wki5h1ko';
+    const topic = 'activity-feed-alerts-v2.' + ids.user;
+    let ws = null, dead = false, backoff = 1000, timer = null, alive = Date.now();
+    const feedEv = (msg) => {
+      let j; try { j = typeof msg === 'string' ? JSON.parse(msg) : msg; } catch { return; }
+      if (j && j.notification && j.notification.pubsub) { try { j = JSON.parse(j.notification.pubsub); } catch { return; } }
+      if (typeof j.data === 'string') { try { j.data = JSON.parse(j.data); } catch { /* raw */ } }
+      const ty = String(j.type || j.event || '').toLowerCase(), d = j.data && typeof j.data === 'object' ? j.data : j;
+      const tyD = d !== j ? String(d.type || d.event || '').toLowerCase() : '';
+      const hay = ty + ' ' + tyD;
+      // Формат Alert Box (Hermes): {type:"activity_feed_alerts_create", data:{__typename:"ActivityFeedFollowAlert", id:"FOLLOW:<uuid>", follower|subscriber|raider:{login,displayName,userID}, ...}}
+      const tn = String(d.__typename || '').toLowerCase();
+      const whoRaw = d.follower || d.subscriber || d.raider || d.gifter || d.user || null;
+      const who = whoRaw && typeof whoRaw === 'object' ? whoRaw : null;
+      if (who) {
+        const wl = String(who.login || who.user_login || who.name || '').toLowerCase();
+        const wn = String(who.displayName || who.display_name || who.userName || who.name || wl);
+        let did = String(d.id || '');
+        if (!did) did = tn + ':' + wl + ':' + Math.floor(Date.now() / 1e4);
+        if (wl || wn) {
+          if (!feedSeen.has(did)) {
+            feedSeen.add(did); if (feedSeen.size > 200) feedSeen.delete(feedSeen.values().next().value);
+            let kind = '', amount = '', n = 0;
+            if (/follow/.test(tn) || /^follow:/i.test(did)) { kind = 'follow'; amount = FC.t('нове відстежування'); }
+            else if (/resub/i.test(tn) || /^(PRIME_)?RESUBSCRIPTION:/i.test(did)) { kind = 'sub'; amount = FC.t('продовжує підписку'); }
+            else if (/gift/i.test(tn) || /^GIFT/i.test(did)) { kind = 'sub'; amount = FC.t('нова підписка'); }
+            else if (/sub/i.test(tn) || /^(PRIME_)?SUBSCRIPTION:/i.test(did)) { kind = 'sub'; amount = FC.t('нова підписка'); }
+            else if (/raid/i.test(tn) || /^RAID:/i.test(did)) { n = +(d.viewerCount || (d.raid && d.raid.viewerCount) || d.viewers || 0); kind = 'raid'; amount = n ? FC.t('рейд · {n} глядачів', { n }) : ''; }
+            // якщо kind порожній — це біти/інше: такі події приходить через IRC-чат, тут пропускаємо
+            if (kind) {
+              // Чат міг уже доставити цю підписку чи рейд — не показувати вдруге.
+              if (kind !== 'follow' && fromIRC(kind, wl)) return;
+              FC.emit({ platform: 'tw', kind, id: 'feed-' + did, login: wl, name: wn, color: '', uid: String(who.userID || who.user_id || ''), text: '', parts: [{ t: '' }], amount, badges: {} });
+            }
+          }
+          return; // подію Alert Box розпізнано — далі не йдемо
+        }
+      }
+      const login = String(d.login || d.user_login || d.userLogin || d.from_name || d.user_name || d.userName || d.displayName || d.sender || d.name || d.username || '').toLowerCase();
+      const name = String(d.display_name || d.user_display_name || d.userName || d.name || d.login || login);
+      if (!login && !name) { console.warn('feed: unrecognised event', j); return; }
+      const id = String(j.id || d.id || '') || ty + ':' + login + ':' + Math.floor(Date.now() / 1e4);
+      if (feedSeen.has(id)) return;
+      feedSeen.add(id); if (feedSeen.size > 200) feedSeen.delete(feedSeen.values().next().value);
+      let kind = '', amount = '';
+      if (/follow/.test(hay)) { kind = 'follow'; amount = FC.t('нове відстежування'); }
+      else if (/resub/.test(hay)) { kind = 'sub'; amount = FC.t('продовжує підписку'); }
+      else if (/sub|gift/.test(hay)) { kind = 'sub'; amount = FC.t('нова підписка'); }
+      else if (/raid/.test(hay)) { const n = +d.viewer_count || +d.viewers || 0; kind = 'raid'; amount = n ? FC.t('рейд · {n} глядачів', { n }) : ''; }
+      else return; // біти й інші події приходять через IRC-чат
+      // Чат міг уже доставити цю підписку чи рейд — не показувати вдруге.
+      if (kind !== 'follow' && fromIRC(kind, login)) return;
+      FC.emit({ platform: 'tw', kind, id: 'feed-' + id, login, name, color: '', uid: '', text: '', parts: [{ t: '' }], amount, badges: {} });
+    };
+    const connect = () => {
+      if (dead) return;
+      setStatus('fb', 'wait');
+      ws = new WebSocket(HERMES);
+      ws.onopen = () => {
+        ws.send(JSON.stringify({ type: 'subscribe', id: 'fc' + Date.now(), subscribe: { id: 'fbc', type: 'pubsub', pubsub: { topic } }, timestamp: new Date().toISOString() }));
+      };
+      ws.onmessage = (e) => {
+        alive = Date.now();
+        let j; try { j = JSON.parse(e.data); } catch { return; }
+        if (j.type === 'keepalive' || j.type === 'welcome') return;
+        if (j.type === 'subscribeResponse') {
+          const r = j.subscribeResponse || {};
+          if (r.result === 'ok') { backoff = 1000; setStatus('fb', 'live', '#' + (FC.s.twitch || '')); }
+          else setStatus('fb', 'error', String((r.subscription && r.subscription.error) || r.result || 'nak'));
+        } else if (j.type === 'notification' && j.notification && j.notification.pubsub) feedEv(j.notification.pubsub);
+      };
+      ws.onclose = () => { if (dead) return; setStatus('fb', 'wait', 'перепідключення'); timer = setTimeout(connect, backoff); backoff = Math.min(backoff * 2, 30000); };
+      ws.onerror = () => { try { ws.close(); } catch { /* closing */ } };
+    };
+    const watch = setInterval(() => { if (ws && ws.readyState === 1 && Date.now() - alive > 6 * 60e3) ws.close(); }, 30e3);
+    connect();
+    fp = { close: () => { dead = true; clearTimeout(timer); clearInterval(watch); try { ws.close(); } catch { /* closed */ } setStatus('fb', 'off'); } };
+  };
+
+  // ---------- Donatello: донати через рідний фід віджета (host proxy, тож без проблем із CORS) ----------
+  let dp = null;
+  const donSeen = new Set();
+  FC.donatello = (url) => {
+    if (dp) { clearInterval(dp); dp = null; }
+    setStatus('don', 'off');
+    url = String(url || '').trim().replace(/\/+$/, '');
+    if (!url) return;
+    if (!/^https:\/\/donatello\.to\/widget\/[\w-]+\/token\/[\w-]+/.test(url)) { setStatus('don', 'error'); return; }
+    const info = url + '/info?widgetFor=donate';
+    const tick = () => {
+      proxy(info).then((txt) => {
+        let j; try { j = JSON.parse(txt); } catch { setStatus('don', 'error'); return; }
+        setStatus('don', 'live');
+        if (!j || j.success === false) return;
+        // Порожня відповідь сама себе називає («Немає нових повідомлень…»); донат несе поля донора.
+        const d = j.donation && typeof j.donation === 'object' ? j.donation : Array.isArray(j.data) ? j.data[j.data.length - 1] : j.data && typeof j.data === 'object' ? j.data : j;
+        const login = String(d.clientName || d.client_name || d.displayName || d.display_name || d.name || d.username || d.login || '').trim();
+        const amount = d.amount != null ? String(d.amount).trim() : d.sum != null ? String(d.sum).trim() : '';
+        const cur = String(d.currency || '').trim().toUpperCase();
+        const raw = String(d.message || d.comment || d.text || '').trim();
+        const msg = /немає нових/i.test(raw) ? '' : raw;
+        if (!login && !amount && !msg) return;
+        const id = String(d.pubOrderId || d.id || '') || login + '|' + amount + '|' + msg;
+        if (donSeen.has(id)) return;
+        donSeen.add(id); if (donSeen.size > 100) donSeen.delete(donSeen.values().next().value);
+        const sum = amount ? amount + (cur === 'UAH' || cur === 'HRN' || cur === '\u0413\u0420\u041d' ? ' ₴' : cur ? ' ' + cur : '') : FC.t('донат');
+        FC.emit({ platform: 'don', kind: 'donation', id: 'don-' + id, login: login.toLowerCase(), name: d.displayName || d.display_name || d.clientName || login || sum, text: msg, parts: [{ t: msg }], amount: sum, badges: {} });
+      }).catch(() => setStatus('don', 'error'));
+    };
+    tick();
+    dp = setInterval(tick, 5000);
   };
 
   // ---------- YouTube (live chat without keys, through the host proxy) ----------

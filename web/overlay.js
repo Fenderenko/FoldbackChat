@@ -17,6 +17,8 @@
     tw: '<svg class="pf" viewBox="0 0 24 24"><path fill="#a970ff" d="M4 3 3 7v12h4v3h3l3-3h4l5-5V3H4Zm16 10-3 3h-4l-3 3v-3H6V5h14v8Z"/><path fill="#a970ff" d="M15 7h2v5h-2zM10 7h2v5h-2z"/></svg>',
     yt: '<svg class="pf" viewBox="0 0 24 24"><rect x="1.5" y="5" width="21" height="14" rx="4" fill="#ff3d3d"/><path fill="#fff" d="m10 9 5.2 3-5.2 3z"/></svg>',
     kk: '<svg class="pf" viewBox="0 0 24 24"><rect x="2" y="2" width="20" height="20" rx="5" fill="#53fc18"/><path fill="#0b0b0b" d="M7.5 6h3v4.2L13.8 6h3.6l-4 5.4 4.2 6.6h-3.7l-2.8-4.6-.6.8V18h-3z"/></svg>',
+    // A Donatello donation.
+    don: '<svg class="pf" viewBox="0 0 24 24"><path fill="#57d364" d="M12 21 3.5 12.8C1 10.3 1.7 6.2 4.8 4.9 6.9 4 9.4 4.7 11 6.5l1 1.1 1-1.1c1.6-1.8 4.1-2.5 6.2-1.6 3.1 1.3 3.8 5.4 1.3 7.9z"/></svg>',
     // Channel points reward.
     pts: '<svg class="pf" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="2.4"/><path d="M12 8a4 4 0 0 1 4 4" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>',
   };
@@ -74,7 +76,7 @@
       + (!ev && s.hlMods && m.badges?.mod && !m.mention && !(m.first && s.hlFirst) ? ' modhl' : '');
     el.dataset.id = m.id || '';
     el.dataset.login = (m.login || '').toLowerCase();
-    const col = ev ? (m.kind === 'raid' ? 'var(--ac)' : m.platform === 'yt' ? '#ffcf5a' : 'var(--lav)') : m.own ? '#f2f2f2' : FC.color(m);
+    const col = ev ? (m.kind === 'raid' ? 'var(--ac)' : m.kind === 'follow' ? '#69db7c' : m.kind === 'donation' || m.platform === 'yt' ? '#ffcf5a' : 'var(--lav)') : m.own ? '#f2f2f2' : FC.color(m);
     el.style.setProperty('--c', col);
     const L = document.createElement('div'); L.className = 'L'; L.textContent = FC.initial(m.name);
     const b = document.createElement('div'); b.className = 'b';
@@ -367,7 +369,7 @@
   const sendLang = () => { if (!OBS && FC.lang() !== lang) { lang = FC.lang(); FC.host('lang', lang); window.fcHost({}); } };
 
   // Test messages from the settings page: through the shared storage here, through /events in the OBS source.
-  const test = (t) => FC.emit({ platform: t.platform || 'tw', kind: t.kind || 'chat', id: 'test' + Date.now(), login: t.name.toLowerCase(), name: t.name, text: t.text, parts: [{ t: t.text }], first: !!t.first, badges: t.badges || {}, amount: t.amount || '', reply: t.reply || null, highlighted: !!t.highlighted, reward: !!t.reward, color: t.color || '' });
+  const test = (t) => FC.emit({ platform: t.platform || 'tw', kind: t.kind || 'chat', id: 'test' + Date.now(), login: t.name.toLowerCase(), name: t.name, text: t.text || '', parts: [{ t: t.text || '' }], first: !!t.first, badges: t.badges || {}, amount: t.amount || '', reply: t.reply || null, highlighted: !!t.highlighted, reward: !!t.reward, color: t.color || '' });
   if (OBS) {
     const es = new EventSource('/events');
     // OBS may start before the app: once the host answers (and after every reconnect) the settings are read again.
@@ -403,7 +405,7 @@
   function alertBar(m) {
     const el = document.createElement('div');
     el.className = 'abar';
-    el.style.setProperty('--c', m.kind === 'raid' ? 'var(--ac)' : m.platform === 'yt' ? '#ffcf5a' : 'var(--lav)');
+    el.style.setProperty('--c', m.kind === 'raid' ? 'var(--ac)' : m.kind === 'follow' ? '#69db7c' : m.kind === 'donation' || m.platform === 'yt' ? '#ffcf5a' : 'var(--lav)');
     el.insertAdjacentHTML('beforeend', ICON[m.platform] || '');
     const n = document.createElement('b'); n.textContent = m.name;
     const a = document.createElement('span'); a.className = 'aam'; a.textContent = m.amount;
@@ -433,15 +435,17 @@
   function connect() {
     if (FEAT || ALERTS) return;
     const s = FC.s;
-    const tw = [s.twitch, s.twitchOn].join('|'), yt = [s.youtube, s.ytOn].join('|'), kk = [s.kick, s.kickOn, s.e7tv].join('|');
-    const [ptw, pyt, pkk] = cur ? cur.split('#') : ['', '', ''];
+    const tw = [s.twitch, s.twitchOn].join('|'), yt = [s.youtube, s.ytOn].join('|'), kk = [s.kick, s.kickOn, s.e7tv].join('|'), ext = [s.alertBoxUrl, s.donUrl].join('|');
+    const [ptw, pyt, pkk, pext] = cur ? cur.split('#') : ['', '', '', ''];
     if (tw !== ptw) FC.twitch(s.twitch);
     // The emote services switched: the set is loaded again without reconnecting the chat.
     else if (FC.roomId) FC.loadEmotes(FC.roomId);
     if (yt !== pyt) FC.youtube(s.youtube);
     if (kk !== pkk) FC.kick(FC.KICK ? s.kick : '');
+    // Фолови й Donatello — лише з головного вікна: джерела OBS не мають читати ті самі фіди двічі.
+    if (!FC.IS_OBS && ext !== pext) { FC.follows(s.alertBoxUrl); FC.donatello(s.donUrl); }
     if (tw !== ptw) stats();
-    cur = [tw, yt, kk].join('#');
+    cur = [tw, yt, kk, ext].join('#');
   }
   FC.onChange(() => { apply(); wake(); connect(); sendLang(); if (!OBS) sendTip(); });
   apply();
